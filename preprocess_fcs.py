@@ -1,5 +1,6 @@
 # Preprocesses a list of individual flow cytometry files.
-# Adds an `event_nr` counter column. This may be useful downstream to list events in populations of interest.
+# Adds an `event_nr` column to allow identification of individual events. 
+# This may be useful downstream to list events in populations of interest.
 # Optional downsampling and harmonization of channels.
 # Export modified files as FCS, always compensated version and optionally uncompensated version including spillover information.
 # tested 2026-11-24
@@ -17,6 +18,7 @@ from import_lmd_stubb import add_pns_to_fcs30
 
 
 # Select the configuration YAML file for this workflow.
+# files to process is routinely set to unsupervised training folder (see input_path line 65)
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
 
 
@@ -63,11 +65,11 @@ def preprocess(config):
     started = datetime.now()
     input_path = config['path_unsup_training']
     output_path = config['save_path_unsup_training']
-    target = config['size_per_sample']
+    downsample_target = config['size_per_sample']
     export_uncompensated = config['export_uncompensated_fcs']
     if not isinstance(export_uncompensated, bool):
         raise ValueError('export_uncompensated_fcs must be true or false')
-    if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
+    if isinstance(downsample_target, bool) or not isinstance(downsample_target, int) or downsample_target <= 0:
         raise ValueError('size_per_sample must be a positive integer')
     val_range = tuple(config['val_range'])
     if len(val_range) != 2 or val_range[1] <= 0:
@@ -104,7 +106,7 @@ def preprocess(config):
         else:
             print(f'{filename}: no spillover matrix; exporting input values without compensation')
 
-        manager.sample_wise_downsampling(data_set='all', target_num_events=target)
+        manager.sample_wise_downsampling(data_set='all', target_num_events=downsample_target)
         adata = manager.anndata_list_[0]
         original_names = list(adata.var_names)
         adata = prepare_channels(
@@ -124,7 +126,7 @@ def preprocess(config):
         write_fcs(adata, prefix + '_compensated.fcs', val_range)
         if output_spill is not None:
             write_fcs(
-                adata, prefix + '_uncompensated.fcs', val_range,
+                adata, prefix + '_uncomp_w_spill.fcs', val_range,
                 layer='uncompensated', spill=output_spill,
             )
         elif export_uncompensated:
@@ -136,7 +138,7 @@ def preprocess(config):
     with open(summary_path, 'x', encoding='utf-8') as summary:
         summary.write(f'Preprocessing summary: {started:%Y-%m-%d %H:%M:%S}\n')
         summary.write(f'Input path: {input_path}\nOutput path: {output_path}\n')
-        summary.write(f'Downsampling target per file: {target}\n')
+        summary.write(f'Downsampling target per file: {downsample_target}\n')
         summary.write('Compensated FCS export: True (spillover applied if available)\n')
         summary.write(f'Uncompensated FCS export requested: {export_uncompensated}\n')
         summary.write(f'Delete channels (if present): {config.get("delete_channels") or []}\n')

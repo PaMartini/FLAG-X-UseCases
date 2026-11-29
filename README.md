@@ -29,7 +29,7 @@ For the training, compile files=samples (usually 10 - 20) that contain all expec
 
 For the suggested workflow, two training runs are performed, one unsupervised run to concatenate files and perform dimensionality reduction to support gating, one unsupervised run to train the models for subsequent inference of new files.
 
-**training_from_fcs** = unsupervised training: Script runs with fcs, lmd and csv. Applies downsampling if needed, concatenates the datasets, performs dimensionality reduction with SOM and TSNE, and performs automatic clustering using PARC. The raw data is exported as an FCS file along with the metadata (SOM map, TSNE map, PARC labels) thus calculated. 
+**training_from_fcs** = unsupervised training: Script runs with fcs, lmd and csv. Applies downsampling if needed, concatenates the datasets, performs dimensionality reduction with SOM and TSNE, and performs automatic clustering using PARC. The raw data is exported as an FCS file along with the metadata (SOM map, TSNE map, PARC labels) thus calculated. CSV format is detected per file: English (comma-separated, decimal point) and German (semicolon-separated, decimal comma). Optionally pre-existing population mapping can be imported (see explantions in script)
 
 After loading and compensation, for the purpose of harmonization, `training_from_fcs` removes channels named in `delete_channels` in config files (especially helpful for channels present in part of the fcs files, but not in others). Names not present in a file are ignored. When `harmonize_channels` is true, the remaining channels are renamed positionally using `all_channels`: every file must have the same number of remaining channels, in the same physical order, and `all_channels` must contain unique names (helpful, if channels have simlar, but not identical names in different files, e.g. 16-FITC in some files and CD16-FITC in other files). 
 
@@ -38,6 +38,8 @@ Gating: The exported FCS file containing concatenated data from several samples 
 Export data from cell populations of interest population-wise (one population per exported csv). Alternatively, if your software offers this option, export data with an additional column indicating the cell populations as 1, 2, 3...
 
 **concatenate_csv** concatenates population-specific csv into one large csv with a column indicating the cell populations. Naming conventions are given in the script. Optionally, a heat map of marker expression in the different populations ist calculated.
+
+**uncomp_pop_csv** can be used to map population assignments from `pop_assign*.csv` in `path_models` upon uncompensated FCS or LMD files in `path_unsup_training`. Useful if orginal population assignments are from compensated data and should now be applied to uncompensated data.
 
 **training_labelled_csv** = supervised training, generates a SOM model and an MLP model on the compound csv containing the population annotations for inference. An FCS is also provided for control purposes.
 

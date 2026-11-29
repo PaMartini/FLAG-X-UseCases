@@ -26,7 +26,7 @@ from collections import Counter
 import csv
   
 ###      define YAML file to parse arguments     ###
-with open("config_Imst_rout.yml", "r") as f:
+with open("config_Imstat.yml", "r") as f:
     config = yaml.safe_load(f)
 INPUT_DIR = config["path_concat"]
 OUT = config["save_path_concat"]
@@ -46,6 +46,7 @@ print("Number of CSV files found in input directory: " + str(len(path_list)))
 dfs_all = {}
 filename_list = []
 population_dict = {}
+has_event_nr = False
 
 for file in sorted(path_list):
     # Get source file and population name
@@ -77,6 +78,10 @@ for file in sorted(path_list):
         df.rename(columns={"population": "pop_old"}, inplace=True)
 
     df.drop(columns=delete_channels, errors="ignore", inplace=True)
+
+    # Check if event_nr column exists
+    if "event_nr" in df.columns:
+        has_event_nr = True
 
     # make sure sample identifier column is available (necessary for supervised training)
     if "sample_idx" not in df.columns:
@@ -151,6 +156,11 @@ filtered_all = []
 
 for file, concat in results.items():
     filtered, duplicates = remove_duplicates(concat)
+    
+    # Sort by sample_idx and event_nr if event_nr column exists
+    if has_event_nr:
+        filtered = filtered.sort_values(by=["sample_idx", "event_nr"], ignore_index=False)
+    
     id_to_name = {v: k for k, v in population_dict[file].items()}
     filtered_all.append(filtered.assign(population_name=filtered["population"].map(id_to_name)))
 

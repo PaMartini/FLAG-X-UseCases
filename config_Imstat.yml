@@ -6,7 +6,7 @@ path_sup_training: './data/training_supervised'
 path_concat: './data/concat_in'
 path_preselect: './data/preselect'
 path_inference: './data/testing'
-path_models: './data/models'
+path_models: './data/models' # also contains the pop_assign CSV when mapping populations
 # -- data saving paths
 save_path_unsup_training: './results/unsupervised_training'
 save_path_sup_training: './results/supervised_training'
@@ -16,15 +16,14 @@ save_path_inference: './results/inference'
 
 # -- settings for preprocessing --
 import_format_priority: ['fcs', 'lmd', 'csv'] # order: most to least preferred
-harmonize_channels: True
-all_channels: ['FS PEAK', 'FS INT', 'FS TOF', 'SS INT', '16-FITC', '56-PE', '3-ECD', '-PC5.5', '4-PC7', '19-APC', '14-APC700', 'FL8 INT', '8-PB', '45-CO', 'TIME', 'population']
+harmonize_channels: False
+all_channels: ['FS PEAK', 'FS INT', 'FS TOF', 'SS INT', '16-FITC', '56-PE', '3-ECD', '-PC5.5', '4-PC7', 
+  '19-APC', '14-APC700', 'FL8 INT', '8-PB', '45-CO', 'TIME']
 calc_heatmap: False # (during concatenation). heatmap_channels = trainchannels (see below)
-delete_channels: [] 
-save_as_csv: False
+delete_channels: ['SOM_1', 'SOM_2', 'TSNE_1', 'TSNE_2', 'PARC_labels'] 
 csv_out_english: False
-apply_comp: True
 export_uncompensated_fcs: True
-size_per_sample: 20000 # maximum events per file(s), not per single samples of already concatenated files
+size_per_sample: 100000 # maximum events per file(s), not per single samples of already concatenated files
 val_range: [0, 1048576] # 262144 for BD, 1048576 for Coulter Navios
 
 # -- settings for training and inference --
@@ -34,17 +33,19 @@ SOM_dim:
   - 25
   - 25
 SOM_epochs: 100
-trafo_arcsinh: False # if False set cut offs for log trafo
+train_uncomp: true
+map_populations: true # map previous population assignments into unsupervised FCS export
+trafo_arcsinh: True # if False set cut offs for log trafo
 arcsinh_div: 300  # 150 recommended for BD files, 300 for Navios
 channel_name_to_cutoff: {'FS INT': 100000, 'SS INT': 20000, '16-FITC': 250, '56-PE': 450, '3-ECD': 700, '4-PC7': 1200, '19-APC': 1700,
  '14-APC700': 900, '8-PB': 450, '45-CO': 500} # define if arcsinh = false
-multiply_FSSS: True # upscaling for FS and SS
+multiply_FSSS: False # upscaling for FS and SS
 upscale_val: {'FSsub': 3.8, 'FSmult': 2.8, 'SSsub': 2.9, 'SSmult': 2}
 # reasonable for Navios: {'FSsub': 3.8, 'FSmult': 2.8, 'SSsub': 2.9, 'SSmult': 2}
 
 # -- only relevant for training --
 calcTSNE: True # (True is always recommended for unsupervised training)
-calcPARC: True # recommended if population selection is planned
+calcPARC: False # recommended if population selection is planned
 
 # -- settings only relevant for preselection script ---
 size_pop_1: 15000 # maximum size per population

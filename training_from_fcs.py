@@ -6,12 +6,14 @@
   # they need to be scaled for export (if so, add to 'scale_columns')
 # Sample_id channel is added by script to tag the different files
 # config parameters drawn from yaml files, select and configure suitable file 
-# works with FCS, LMD and csv (english version) files
+# works with FCS, LMD and CSV files (English or German CSV format)
 # differences in channel names across files are now handled by the channel_harmonize_module
-# tested and running 2026-11-11
+# optional training with uncompensated data, spillover matrix is then exported with fcs
+# optional import of csv table containing previouspopulation assignments
+# tested and running 2026-11-30
 
 import os
-import re
+import csv
 import yaml
 import numpy as np
 import pandas as pd
@@ -22,9 +24,12 @@ timestart = datetime.now()
 date_time_str = timestart.strftime("%Y-%m-%d_%Hh%M")
 
 # import pickle
-from flagx.io import FlowDataManager, export_to_fcs
+import flowio
+from flagx.io import FlowDataManager
 from channel_harmonize_module import prepare_channels
+from check_input import csv_format
 from import_lmd_stubb import add_pns_to_fcs30
+from pop_mapping_module import load_population_assignments, natural_sort_key
 from flagx.gating import SOMClassifier
 # from flagx.dimred import UMAP
 from openTSNE import TSNE
@@ -32,10 +37,12 @@ from openTSNE import TSNE
 # --- select YAML file! ---
 
 # selected Parameters for the workflow are drawn from YAML files
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imst_rout.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 save_path = config.get('save_path_unsup_training')
+map_path = config.get('path_models')
+map_populations = config.get('map_populations')
 train_path = config.get('path_unsup_training')
 delete_channels = config.get('delete_channels')
 harmonize_channels = config.get('harmonize_channels')
@@ -46,6 +53,7 @@ SOM_dim = tuple(config.get('SOM_dim'))  # Dimensions of the SOM grid. 10x10 for 
 SOM_epochs = config.get('SOM_epochs')  # Number of epochs for SOM training. default 100 for smaller grids, up to 1000
 val_range_list = config.get('val_range') 
 val_range = tuple(val_range_list)  
+train_uncomp = config.get('train_uncomp')
 trafo_arcsinh = config.get('trafo_arcsinh')
 arcsinh_div = config.get('arcsinh_div')
 channel_name_to_cutoff = config.get('channel_name_to_cutoff')
@@ -54,6 +62,49 @@ upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is 
 upscale_val = dict(upscale_val_list)
 calcTSNE = config.get('calcTSNE')
 calcPARC = config.get('calcPARC')
+
+# --- Write FCS with optional spillover matrix (similar to preprocess_fcs.py)
+def write_fcs_with_spillover(data, channel_names, path, val_range, spill=None):
+    """Write FCS file with optional spillover matrix using flowio."""
+    names = list(channel_names)
+    
+    if len(set(names)) != len(names):
+        raise ValueError('Input channel names must be unique')
+    
+    metadata = {f'P{i}R': str(val_range[1]) for i in range(1, len(names) + 1)}
+    # Set proper range for event_nr and sample_id if present
+    if 'event_nr' in names:
+        idx = names.index('event_nr') + 1
+        metadata[f'P{idx}R'] = str(int(data[:, names.index('event_nr')].max()) + 1)
+    if 'sample_id' in names:
+        idx = names.index('sample_id') + 1
+        metadata[f'P{idx}R'] = str(int(data[:, names.index('sample_id')].max()) + 1)
+    
+    if spill is not None:
+        # Ensure spill is a pandas DataFrame
+        if not hasattr(spill, 'columns') or not hasattr(spill, 'index'):
+            print(f'Warning: Spillover matrix is not a DataFrame (type: {type(spill)}), skipping spillover in export')
+            spill = None
+        else:
+            spill_names = list(spill.columns)
+            # Only include spillover channels that are in the export (excluding event_nr and sample_id)
+            export_names_set = set(n for n in names if n not in ['event_nr', 'sample_id'])
+            export_spill_names = [n for n in spill_names if n in export_names_set]
+            
+            if export_spill_names:
+                # Subset spillover matrix to only include exported channels
+                spill = spill.loc[export_spill_names, export_spill_names]
+                spill_names = list(spill.columns)
+                # Use lowercase 'spillover' as that's what flowio normalizes to
+                metadata['spillover'] = ','.join(
+                    [str(len(spill_names)), *spill_names, *(str(value) for value in spill.to_numpy().ravel())]
+                )
+            else:
+                print(f'Warning: No spillover matrix channels match export channels, skipping spillover')
+                spill = None
+    
+    with open(path, 'wb') as output:
+        flowio.create_fcs(output, data.ravel().tolist(), names, names, metadata)
 
 # --- validate function: configured channel names must be present in each loaded input file
 def validate_training_channels(adata_list, configured_channels):
@@ -79,22 +130,12 @@ def validate_training_channels(adata_list, configured_channels):
     return list(configured_channels)
 
 # --- Define path where results are saved to
-save_path = save_path
 save_path_data_handling = os.path.join(save_path, 'data_handling')
 os.makedirs(save_path_data_handling, exist_ok=True)
 
 # --- Specify where training data is saved and specify the corresponding filenames
 # Define path to training data
 training_data_path = train_path
-
-# Split digit runs so filenames sort naturally (for example, sample2 before sample10).
-def natural_sort_key(filename):
-    parts = re.split(r'(\d+)', filename)
-    return (
-        tuple((1, int(part)) if part.isdigit() else (0, part.casefold()) for part in parts),
-        filename.casefold(),
-        filename,
-    )
 
 # Get list of flow cytometry files in the data directory (.fcs, .lmd or .csv; do not mix file types)
 training_files = sorted(
@@ -107,6 +148,9 @@ training_files = sorted(
 
 if not training_files:
     raise FileNotFoundError(f'No training files found in {training_data_path}')
+
+if map_populations:
+    population_file, population_assignments = load_population_assignments(map_path)
 
 # --- Data loading and processing
 is_lmd = all(fn.lower().endswith('.lmd') for fn in training_files)
@@ -133,16 +177,81 @@ else:
         )
     # Data samples are stored in a list of AnnData objects (FlowDataManager.anndata_list_).
     # see: https://anndata.readthedocs.io/en/stable/
-    fdm.load_data_files_to_anndata()
+    if all(fn.lower().endswith('.csv') for fn in training_files):
+        fdm.anndata_list_ = []
+        fdm.invalid_files_ = []
+        for fn in training_files:
+            sample_fdm = FlowDataManager(
+                data_file_names=[fn],
+                data_file_type='csv',
+                data_file_path=training_data_path,
+                save_path=save_path_data_handling,
+                verbosity=1,
+            )
+            sample_fdm.load_data_files_to_anndata(
+                read_csv_kwargs=csv_format(os.path.join(training_data_path, fn))
+            )
+            if sample_fdm.invalid_files_:
+                raise ValueError(f'Could not load training CSV file: {fn}')
+            fdm.anndata_list_.extend(sample_fdm.anndata_list_)
+    else:
+        fdm.load_data_files_to_anndata()
+
+# FLAGX parses FCS and LMD spillover metadata into a labeled DataFrame.
+spillovers = [
+    adata.uns.get('meta', {}).get('spill') for adata in fdm.anndata_list_
+]
+first_spill = spillovers[0]
+different_samples = [
+    (adata.uns['filename'], matrix)
+    for adata, matrix in zip(fdm.anndata_list_[1:], spillovers[1:])
+    if (first_spill is None) != (matrix is None)
+    or (first_spill is not None and matrix is not None and not first_spill.equals(matrix))
+]
+if different_samples:
+    first_file = fdm.anndata_list_[0].uns['filename']
+    print(f'spillover compensation in file {[name for name, _ in different_samples]} different from file {first_file}')
+    csv_path = os.path.join(save_path_data_handling, f'spillover_matrix_comparison_{date_time_str}.csv')
+    with open(csv_path, 'w', newline='', encoding='utf-8') as csvfile:
+        writer = csv.writer(csvfile)
+        writer.writerow(['Comparison of spillover compensation matrices'])
+        for filename, matrix in [(first_file, first_spill), *different_samples]:
+            writer.writerow([])
+            writer.writerow([f'File: {filename}'])
+            if matrix is None:
+                writer.writerow(['no spillover matrix'])
+            else:
+                writer.writerow(['', *matrix.columns])
+                for name, row in zip(matrix.index, matrix.to_numpy()):
+                    writer.writerow([name, *row])
+    print(f'spillover matrix comparison saved to: {csv_path}')
 
 # --- Apply spillover compensation if the FCS files contain a spillover matrix
-print('applying spillover compensation...')
-try:
-    fdm.sample_wise_compensation()
-    if fdm.compensation_log_ is not None:
-        print(fdm.compensation_log_.to_string(index=False))
-except Exception as e:
-    print(f'compensation step failed for one or more files: {e}')
+# Skip compensation if train_uncomp is True
+if not train_uncomp:
+    print('applying spillover compensation...')
+    try:
+        fdm.sample_wise_compensation()
+        if fdm.compensation_log_ is not None:
+            print(fdm.compensation_log_.to_string(index=False))
+    except Exception as e:
+        print(f'compensation step failed for one or more files: {e}')
+else:
+    print('skipping spillover compensation (train_uncomp = True)')
+    empty_spill_files = [
+        adata.uns['filename']
+        for adata, matrix in zip(fdm.anndata_list_, spillovers)
+        if matrix is not None and np.all(matrix.to_numpy() == 0)
+    ]
+    for filename in empty_spill_files:
+        print(f'{filename}: spillover matrix empty, probably compensated data')
+    has_spillover_matrix = any(
+        matrix is not None and np.any(matrix.to_numpy() != 0) for matrix in spillovers
+    )
+    if first_spill is not None and np.any(first_spill.to_numpy() != 0):
+        print('spillover matrix from first file found and will be included in export')
+    elif first_spill is None:
+        print(f"{fdm.anndata_list_[0].uns['filename']}: no spillover matrix available, data probably already compensated")
 
 original_channels_by_file = {
     adata.uns['filename']: list(adata.var_names) for adata in fdm.anndata_list_
@@ -153,6 +262,21 @@ fdm.anndata_list_ = prepare_channels(
     fdm.anndata_list_, delete_channels, harmonize_channels, all_channels
 )
 
+if map_populations:
+    for adata in fdm.anndata_list_:
+        if 'event_nr' not in adata.var_names:
+            raise ValueError(f"{adata.uns['filename']}: event_nr is required for population mapping")
+        if 'pop_old' in adata.var_names:
+            raise ValueError(f"{adata.uns['filename']}: pop_old already exists; cannot map populations")
+
+# Keep the first sample's spillover channel names aligned with the exported data.
+spillover_matrix_for_export = None
+if train_uncomp and first_spill is not None and np.any(first_spill.to_numpy() != 0):
+    original_names = original_channels_by_file[fdm.anndata_list_[0].uns['filename']]
+    retained_names = [name for name in original_names if name not in (delete_channels or [])]
+    channel_mapping = dict(zip(retained_names, fdm.anndata_list_[0].var_names))
+    spillover_matrix_for_export = first_spill.rename(index=channel_mapping, columns=channel_mapping)
+
 # --- Check the number of events per sample
 # Create a dataframe with the columns sample and n_events, this df is an attribute of the FDM instance
 # and can be accessed via FDM.sample_sizes_. The df is stored as a global variable 'sample_sizes_df'.
@@ -161,12 +285,10 @@ sample_sizes_df = fdm.sample_sizes_
 
 # --- Apply preprocessing transformation to each sample
 # store non-transformed data in a separate layer of the AnnData object that we call 'no_trafo'.
-trafo_arcsinh = trafo_arcsinh # (from YAML, True = arcsinh transformation, False = log transformation with custom cutoffs)
 if trafo_arcsinh:
     preprocessing_kwargs = {'cofactor': arcsinh_div}
     fdm.sample_wise_preprocessing(flavour='arcsinh', save_raw_to_layer='no_trafo', **preprocessing_kwargs)
 else:
-    channel_name_to_cutoff = channel_name_to_cutoff  # This dictionary is defined in the config YAML file
     preprocessing_kwargs = {'cutoffs': channel_name_to_cutoff}
     fdm.sample_wise_preprocessing(
         flavour='log10_w_custom_cutoffs', save_raw_to_layer='no_trafo', **preprocessing_kwargs
@@ -285,18 +407,59 @@ if calcPARC:
 if all('population' in adata.var_names for adata in fdm.anndata_list_):
     scale_columns.append('population')
 
-# Export the training samples in one concatenated file, compensated raw data
-export_to_fcs(
-    data_list=fdm.anndata_list_,  
-    layer_key='no_trafo',  # We want to export non-transformed data => choose the 'no_trafo' layer
-    sample_wise=False,  # Export one FCS in which the test samples are concatenated
-    add_columns=add_columns,
-    add_columns_names=add_columns_names,
-    scale_columns=scale_columns,
-    val_range=val_range,
-    save_path=save_path,
-    save_filenames=f'train_unsup_{date_time_str}.fcs'
-)
+# Get all available channels for export (not just training channels)
+# This includes all original channels (event_nr comes from input files)
+export_all_channels = list(fdm.anndata_list_[0].var_names)
+
+# Prepare data for FCS export (concatenated from all samples)
+# Use non-transformed data from 'no_trafo' layer
+x_export = np.concatenate([adata[:, export_all_channels].layers['no_trafo'] for adata in fdm.anndata_list_], axis=0)
+
+# Add extra columns (SOM, tSNE, PARC, etc.)
+for add_col in add_columns:
+    concat_col = np.concatenate(add_col, axis=0)
+    x_export = np.column_stack((x_export, concat_col))
+
+# Combine channel names
+export_channels = list(export_all_channels) + add_columns_names
+
+# Add sample_id column for tracking (event_nr is already in the input files)
+x_export_df = pd.DataFrame(x_export, columns=export_channels)
+x_export_df['sample_id'] = np.repeat(np.arange(1, len(num_events) + 1), num_events)
+
+if map_populations:
+    event_keys = pd.MultiIndex.from_arrays(
+        [x_export_df['sample_id'], x_export_df['event_nr']],
+        names=['sample_idx', 'event_nr'],
+    )
+    mapped_populations = population_assignments.reindex(event_keys)
+    unmatched_populations = mapped_populations.isna().to_numpy()
+    unmatched_count = int(unmatched_populations.sum())
+    if unmatched_count:
+        print(f'Warning: {unmatched_count} exported events have no population assignment; pop_old set to 0')
+    x_export_df['pop_old'] = mapped_populations.fillna(0).to_numpy()
+    scale_columns.append('pop_old')
+
+# Scale columns if needed
+for scale_col in scale_columns:
+    if scale_col in x_export_df.columns:
+        # Scale to val_range
+        x_export_df[scale_col] = np.interp(
+            x_export_df[scale_col],
+            (x_export_df[scale_col].min(), x_export_df[scale_col].max()),
+            val_range
+        )
+
+if map_populations:
+    x_export_df.loc[unmatched_populations, 'pop_old'] = 0
+
+x_export = x_export_df.values
+export_channels = list(x_export_df.columns)
+
+# Export the training samples in one concatenated file
+fcs_export_path = os.path.join(save_path, f'train_unsup_{date_time_str}.fcs')
+write_fcs_with_spillover(x_export, export_channels, fcs_export_path, val_range, spill=spillover_matrix_for_export)
+
 timetotal = datetime.now()-timestart
 with open(os.path.join(save_path, f'fcs_unsup_training_{date_time_str}.txt'), 'a') as f:
     f.write(f'"training_files and cell numbers" {date_time_str} \n')
@@ -322,6 +485,17 @@ with open(os.path.join(save_path, f'fcs_unsup_training_{date_time_str}.txt'), 'a
         f.write(f'"harmonized channels": {all_channels}\n')
     f.write(f'"large samples downsampled to": {size_per_sample}\n')
     f.write(f'"training channels": {trainchannels}\n')
+    f.write(f'"training with uncompensated data": {train_uncomp}\n')
+    f.write(f'"map populations": {bool(map_populations)}\n')
+    if map_populations:
+        f.write(f'"population assignment file": {population_file}\n')
+        f.write(f'"events without population assignment": {unmatched_count}\n')
+    if train_uncomp:
+        f.write(f'"spillover matrix found": {has_spillover_matrix}\n')
+        for filename in empty_spill_files:
+            f.write(f'{filename}: spillover matrix empty, probably compensated data\n')
+        if first_spill is None:
+            f.write(f"{training_files[0]}: no spillover matrix available, data probably already compensated\n")
     f.write(f'"trafo_arcsinh": {trafo_arcsinh}\n')
     if trafo_arcsinh:
         f.write(f'"arcsinh cofactor": {arcsinh_div}\n')
