@@ -29,7 +29,7 @@ apply_comp: True
 export_raw_fcs: False
 
 # -- settings for training and inference --
-size_per_sample: 700000 # maximum events per file(s), not per single samples of already concatenated files
+size_per_sample: 500000 # maximum events per file(s), not per single samples of already concatenated files
 trainchannels: ['FSC-A', 'SSC-A', 'Ki67', '7AAD + CD14 + CD33', 'CD56', 'CD25', 'CX3CR1', 'Granzyme B', 'CD28', 'CXCR4', 
   'CD127', 'CD45RA', 'CD27', 'CD4', 'CD8', 'CD3', 'TCRab', 'CCR9', 'Perforin']
 # e.g. ['FSC-A', 'SSC-A', 'Ki67', '7AAD + CD14 + CD33', 'CD56', 'CD25', 'CX3CR1', 'Granzyme B', 'CD28', 'CXCR4', 
@@ -48,8 +48,8 @@ multiply_FSSS: True # upscaling for FS and SS
 upscale_val: {'FSsub': 3.7, 'FSmult': 3, 'SSsub': 2.5, 'SSmult': 2}
 
 # -- only relevant for training --
-calcTSNE: True # (True is always recommended for unsupervised training)
-calcPARC: True # recommended if population selection is planned
+calcTSNE: false # (True is always recommended for unsupervised training)
+calcPARC: False # recommended if population selection is planned
 
 # -- settings only relevant for preselection script ---
 size_pop_1: 15000 # maximum size per population
@@ -62,5 +62,5 @@ compute_dim_red: False
 max_rows_per_batch: 500000 # maximum number of lines to read in at once for inference. # 2 Mio is reasonable
 show_SOM: True # procedure is fast in inference
 calcchannels: [] # if fluorescence intensity per channel and population. population sizes are always calculated
-calc_populations: [1,2,3] # Optional list of MLP population labels for which to compute calcchannel medians.
+calc_populations: [] # Optional list of MLP population labels for which to compute calcchannel medians.
          # Set to null or omit to use all predicted populations.
