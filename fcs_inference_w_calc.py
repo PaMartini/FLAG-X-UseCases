@@ -29,7 +29,7 @@ from openTSNE import TSNE
 import anndata as ad
 
 # --- selected Parameters from YAML files, select and configure suitable file, parameters identical to training!-------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imst_rout.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Tcell.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 inference_data_path = config.get('path_inference')
@@ -77,7 +77,7 @@ if not is_lmd and any(fn.lower().endswith('.lmd') for fn in inference_files):
 
 # --- Data loading and batching during actual FCS processing
 MAX_ROWS_PER_BATCH = max_rows_per_batch
-results_outfile_joint = os.path.join(save_path, f'df_calc_results_{date_time_str}.csv')
+results_outfile_joint = os.path.join(save_path, f'pop_calc_results_{date_time_str}.csv')
 
 # Initialize timing variables
 timeload = None
@@ -104,6 +104,37 @@ mlp_clf, mlp_model_file = load_model_by_prefix(MLPClassifier, 'mlp_classifier', 
 
 time_b = datetime.now()
 timeload = time_b - timestart
+
+
+calc_results_batches = []
+
+
+def write_calc_results(batches, outfile):
+    # Batches may contain different populations; align to the union so every sample has every population (count 0, median NaN)
+    if not batches:
+        return
+    df = pd.concat(batches, ignore_index=True, sort=False)
+    id_cols = ['sample', 'batch_number']
+    count_cols = [c for c in df.columns if c.startswith('mlp_') and not c.endswith('_median')]
+    median_cols = [c for c in df.columns if c.endswith('_median')]
+    df[count_cols] = df[count_cols].fillna(0).astype(int)
+    # include populations known to the model even if never predicted
+    model_classes = getattr(mlp_clf, 'classes_', None)
+    if model_classes is None:
+        model_classes = getattr(getattr(mlp_clf, 'model_', None), 'classes_', None)
+    if model_classes is not None:
+        for label in model_classes:
+            col = f'mlp_{int(label)}'
+            if col not in df.columns:
+                df[col] = 0
+                count_cols.append(col)
+    count_cols = sorted(count_cols, key=lambda c: int(c.split('_')[1]))
+    # median columns keep their per-channel, per-population order
+    def median_key(c):
+        parts = c[len('mlp_'):].split('_', 1)
+        return (parts[1], int(parts[0]))
+    median_cols = sorted(median_cols, key=median_key)
+    df[id_cols + count_cols + median_cols].to_csv(outfile, sep=';', decimal=',', index=False)
 
 
 def process_batch(fdm, batch_number):
@@ -226,14 +257,9 @@ def process_batch(fdm, batch_number):
         except Exception as e:
             print(f'could not compute per-population medians: {e}')
 
-        if batch_number == 1:
-            df_calc_results_batch.to_csv(results_outfile_joint, sep=';', decimal=',', index=False)
-            print(f'created df_calc_results file with batch {batch_number}')
-        else:
-            df_calc_results_batch.to_csv(results_outfile_joint, sep=';', decimal=',', index=False, mode='a', header=False)
-            print(f'appended batch {batch_number} results to {results_outfile_joint}')
+        calc_results_batches.append(df_calc_results_batch)
     except Exception as e:
-        print(f'could not create batch {batch_number} df_calc_results: {e}')
+        print(f'could not create batch {batch_number} pop_calc_results: {e}')
 
     if compute_SOM:
         print('compute SOM...')
@@ -322,6 +348,7 @@ if batch_fdm is not None:
     process_batch(batch_fdm, batch_number)
 
 print(f'\n{"="*70}')
+write_calc_results(calc_results_batches, results_outfile_joint)
 print(f'All batches processed. Population statistics saved to:')
 print(f'{results_outfile_joint}')
 print(f'{"="*70}\n')
@@ -358,7 +385,7 @@ with open(os.path.join(save_path, f'fcs_inference_{date_time_str}.txt'), 'a') as
     if multiply_FSSS:
         f.write(f'"FSSS upscale factor": {upscale_val_list}\n')
     f.write (f'"dimreduction for fcs output generated-SOM": {compute_SOM} "TSNE": {compute_TSNE}\n')
-    f.write(f'"population statistics provided in file df_calc_results_{date_time_str}.csv"\n')
+    f.write(f'"population statistics provided in file pop_calc_results_{date_time_str}.csv"\n')
     f.write(f'"events per population (as defined by MLP) for all populations and samples": \n')
     f.write(f'"channel medians per population for populations {calc_populations} and channels {calcchannels}": \n')
     f.write(f'"time data load": {timeload}\n')
