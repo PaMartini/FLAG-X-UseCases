@@ -28,7 +28,7 @@ from check_input import csv_format
 
 # --- Define path to YAML!
 # --- selected Parameters for the workflow are drawn from YAML files -------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Tcell.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 training_data_path = config.get('path_sup_training')  # Path to the directory where the training data is stored

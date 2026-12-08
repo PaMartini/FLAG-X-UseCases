@@ -14,9 +14,10 @@ import yaml
 from pop_mapping_module import load_population_assignments, natural_sort_key
 from preprocess_fcs import load_sample
 
+# !!!!!!! config.yaml auswählen !!!!!!!!
+# input = path_unsup_training   output = save_path_concat  population assignments = path_models
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
-
 
 def export_uncompensated_populations(config):
     input_path = config['path_unsup_training']

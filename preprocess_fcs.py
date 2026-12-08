@@ -15,6 +15,7 @@ from flagx.io import FlowDataManager
 
 from channel_harmonize_module import prepare_channels
 from import_lmd_stubb import add_pns_to_fcs30
+from spillover_module import remap_spillover_channels, serialize_spillover
 
 
 # Select the configuration YAML file for this workflow.
@@ -54,9 +55,7 @@ def write_fcs(adata, path, val_range, layer=None, spill=None):
             raise ValueError('Spillover matrix channels do not match the output channels')
         if any(',' in name for name in spill_names):
             raise ValueError('Spillover channel names cannot contain commas')
-        metadata['SPILLOVER'] = ','.join(
-            [str(len(spill_names)), *spill_names, *(str(value) for value in spill.to_numpy().ravel())]
-        )
+        metadata['SPILLOVER'] = serialize_spillover(spill)
     with open(path, 'wb') as output:
         flowio.create_fcs(output, data.ravel().tolist(), names, names, metadata)
 
@@ -117,10 +116,11 @@ def preprocess(config):
         output_spill = None
         if export_uncompensated and spill is not None:
             retained_names = [name for name in original_names if name not in (config.get('delete_channels') or [])]
-            mapping = dict(zip(retained_names, adata.var_names))
-            if not set(spill.index).issubset(mapping) or not set(spill.columns).issubset(mapping):
+            if not set(spill.index).issubset(retained_names) or not set(spill.columns).issubset(retained_names):
                 raise ValueError(f'{filename}: cannot delete channels used by the spillover matrix')
-            output_spill = spill.rename(index=mapping, columns=mapping)
+            output_spill = remap_spillover_channels(
+                spill, original_names, adata.var_names, config.get('delete_channels')
+            )
 
         prefix = os.path.join(output_path, filename)
         write_fcs(adata, prefix + '_compensated.fcs', val_range)

@@ -5,23 +5,32 @@
 # for mere caluclation of population statistics, set calcTSNE = False
 # consider downsampling, if only statistics are of interest
 # runs with fcs, lmd or csv (english format) input files, not fcs and csv mixed 
-# check that preprocessing (trafo)and channels are identical to training samples
+# check that preprocessing (trafo)and channels are identical to training samples. Use of uncompensated
+#   FCS files is supported. Inference compares spillover matrix values with the first processed file,
+#   including across batches. Differences are reported
 # batch-wise processing of large number of files implemented, with user-defined maximum number of rows per batch.
-# downsampling enabled, tested and running 2026-11-1 (including lmd)
+# tested 2026-12-08
 
 print('loading scripts and data...')
 import os
+import stat
+import tempfile
 import numpy as np
 from datetime import datetime
 import pickle
 import pandas as pd
 import yaml
+import flowio
 
 timestart = datetime.now()
 date_time_str = timestart.strftime("%Y-%m-%d_%H-%M")
 
 from flagx.io import FlowDataManager, export_to_fcs
 from channel_harmonize_module import prepare_channels
+from spillover_module import (
+    remap_spillover_channels, serialize_spillover, spillover_values_match,
+    write_spillover_comparison,
+)
 from import_lmd_stubb import add_pns_to_fcs30
 from flagx.gating import SOMClassifier, MLPClassifier
 from flagx.dimred import UMAP
@@ -29,7 +38,7 @@ from openTSNE import TSNE
 import anndata as ad
 
 # --- selected Parameters from YAML files, select and configure suitable file, parameters identical to training!-------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Tcell.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 inference_data_path = config.get('path_inference')
@@ -39,6 +48,7 @@ delete_channels = config.get('delete_channels')
 harmonize_channels = config.get('harmonize_channels')
 all_channels = config.get('all_channels')
 trainchannels = config.get('trainchannels')
+train_uncomp = config.get('train_uncomp')
 size_per_sample = config.get('size_per_sample')  # Maximum number of events per input file
 max_rows_per_batch = config.get('max_rows_per_batch')  # Maximum number of rows to read in at once for inference
 SOM_dim = tuple(config.get('SOM_dim'))  # Dimensions of the SOM grid. 10x10 for fast testing, 25x25 to 30x30 for better resolution
@@ -84,6 +94,11 @@ timeload = None
 timepredict = None
 original_channels_by_file = {}
 original_rows_by_file = {}
+first_spill_filename = None
+first_spill = None
+different_spillovers = []
+spillover_matrix_for_export = None
+spillover_export_batches = []
 
 
 def load_model_by_prefix(model_class, prefix, model_dir):
@@ -137,19 +152,38 @@ def write_calc_results(batches, outfile):
     df[id_cols + count_cols + median_cols].to_csv(outfile, sep=';', decimal=',', index=False)
 
 
+def add_spillover_to_fcs(path, spill):
+    data = flowio.FlowData(path)
+    metadata = {f'P{i}R': str(value) for i, value in enumerate(data.pnr_values, 1)}
+    metadata['spillover'] = serialize_spillover(spill)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), suffix='.fcs', delete=False) as temp:
+        temp_path = temp.name
+    try:
+        data.write_fcs(temp_path, metadata=metadata)
+        os.chmod(temp_path, stat.S_IMODE(os.stat(path).st_mode))
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
 def process_batch(fdm, batch_number):
+    global spillover_matrix_for_export
     batch_file_list = [adata.uns['filename'] for adata in fdm.anndata_list_]
     print(f'\n{"="*70}')
     print(f'BATCH {batch_number}: Processing {len(batch_file_list)} file(s)')
     print(f'{"="*70}\n')
 
-    print('applying spillover compensation...')
-    try:
-        fdm.sample_wise_compensation()
-        if fdm.compensation_log_ is not None:
-            print(fdm.compensation_log_.to_string(index=False))
-    except Exception as e:
-        print(f'compensation step failed for one or more files: {e}')
+    if not train_uncomp:
+        print('applying spillover compensation...')
+        try:
+            fdm.sample_wise_compensation()
+            if fdm.compensation_log_ is not None:
+                print(fdm.compensation_log_.to_string(index=False))
+        except Exception as e:
+            print(f'compensation step failed for one or more files: {e}')
+    else:
+        print('skipping spillover compensation (train_uncomp = True)')
 
     original_channels_by_file.update({
         adata.uns['filename']: list(adata.var_names) for adata in fdm.anndata_list_
@@ -157,6 +191,17 @@ def process_batch(fdm, batch_number):
     fdm.anndata_list_ = prepare_channels(
         fdm.anndata_list_, delete_channels, harmonize_channels, all_channels
     )
+    if batch_number == 1 and train_uncomp and first_spill is not None and np.any(first_spill.to_numpy() != 0):
+        original_names = original_channels_by_file[first_spill_filename]
+        retained_names = [name for name in original_names if name not in (delete_channels or [])]
+        retained_spill_names = [name for name in first_spill.columns if name in retained_names]
+        if retained_spill_names:
+            spillover_matrix_for_export = remap_spillover_channels(
+                first_spill.loc[retained_spill_names, retained_spill_names],
+                original_names, fdm.anndata_list_[0].var_names, delete_channels,
+            )
+        else:
+            print('Warning: no spillover matrix channels match export channels; skipping spillover export')
 
     if trafo_arcsinh:
         preprocessing_kwargs = {'cofactor': arcsinh_div}
@@ -282,6 +327,7 @@ def process_batch(fdm, batch_number):
         add_columns += [x_tsnes_1, x_tsnes_2]
         add_columns_names += ['TSNE_1', 'TSNE_2']
 
+    export_filename = f'inference_data_batch{batch_number}_{date_time_str}.fcs'
     export_to_fcs(
         data_list=fdm.anndata_list_,
         layer_key='no_trafo',
@@ -291,8 +337,17 @@ def process_batch(fdm, batch_number):
         scale_columns=add_columns_names,
         val_range=val_range,
         save_path=save_path,
-        save_filenames=f'inference_data_batch{batch_number}_{date_time_str}.fcs'
+        save_filenames=export_filename
     )
+    if spillover_matrix_for_export is not None:
+        export_names = [name for name in spillover_matrix_for_export.columns
+                        if name in fdm.anndata_list_[0].var_names]
+        if export_names:
+            spill = spillover_matrix_for_export.loc[export_names, export_names]
+            add_spillover_to_fcs(os.path.join(save_path, export_filename), spill)
+            spillover_export_batches.append(batch_number)
+        else:
+            print(f'Warning: batch {batch_number} has no matching spillover channels; skipping spillover export')
 
     print(f'Batch {batch_number} processed and exported.')
 
@@ -327,6 +382,19 @@ for fn in inference_files:
     original_rows_by_file[fn] = sum(adata.n_obs for adata in file_fdm.anndata_list_)
     if not file_fdm.anndata_list_:
         continue
+    for adata in file_fdm.anndata_list_:
+        filename = adata.uns['filename']
+        spill = adata.uns.get('meta', {}).get('spill')
+        if first_spill_filename is None:
+            first_spill_filename = filename
+            first_spill = spill.copy() if spill is not None else None
+            if train_uncomp and first_spill is None:
+                print(f'Warning: {filename} has no spillover matrix; none will be exported')
+            elif train_uncomp and not np.any(first_spill.to_numpy() != 0):
+                print(f'Warning: {filename} has an all-zero spillover matrix; none will be exported')
+        elif not spillover_values_match(first_spill, spill):
+            different_spillovers.append((filename, spill.copy() if spill is not None else None))
+            print(f'Warning: spillover matrix values in {filename} differ from first file {first_spill_filename}')
     file_fdm.sample_wise_downsampling(data_set='all', target_num_events=size_per_sample)
     batch_rows += sum(adata.n_obs for adata in file_fdm.anndata_list_)
     if batch_fdm is None:
@@ -346,6 +414,15 @@ for fn in inference_files:
 if batch_fdm is not None:
     batch_number += 1
     process_batch(batch_fdm, batch_number)
+
+if different_spillovers:
+    comparison_path = os.path.join(save_path, f'spillover_matrix_comparison_{date_time_str}.csv')
+    write_spillover_comparison(
+        comparison_path, (first_spill_filename, first_spill), different_spillovers
+    )
+    print(f'spillover matrix comparison saved to: {comparison_path}')
+elif first_spill_filename is not None:
+    print(f'All spillover matrices match the first file {first_spill_filename}')
 
 print(f'\n{"="*70}')
 write_calc_results(calc_results_batches, results_outfile_joint)
@@ -371,6 +448,11 @@ with open(os.path.join(save_path, f'fcs_inference_{date_time_str}.txt'), 'a') as
     if harmonize_channels:
         f.write(f'"harmonized channels": {all_channels}\n')
     f.write(f'"training channels": {trainchannels}\n')
+    f.write(f'"inference with uncompensated data": {bool(train_uncomp)}\n')
+    f.write(f'"spillover reference file": {first_spill_filename}\n')
+    f.write(f'"spillover matrix exported": {bool(spillover_export_batches)}\n')
+    f.write(f'"spillover matrix export batches": {spillover_export_batches}\n')
+    f.write(f'"files with different spillover matrices": {[name for name, _ in different_spillovers]}\n')
     f.write(f'"som classifier file": {som_model_file}\n')
     f.write(f'"mlp classifier file": {mlp_model_file}\n')
     f.write(f'"processed in" {batch_number} "batches": \n')

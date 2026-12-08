@@ -13,7 +13,6 @@
 # tested and running 2026-11-30
 
 import os
-import csv
 import yaml
 import numpy as np
 import pandas as pd
@@ -27,6 +26,10 @@ date_time_str = timestart.strftime("%Y-%m-%d_%Hh%M")
 import flowio
 from flagx.io import FlowDataManager
 from channel_harmonize_module import prepare_channels
+from spillover_module import (
+    remap_spillover_channels, serialize_spillover, spillover_values_match,
+    write_spillover_comparison,
+)
 from check_input import csv_format
 from import_lmd_stubb import add_pns_to_fcs30
 from pop_mapping_module import load_population_assignments, natural_sort_key
@@ -96,9 +99,7 @@ def write_fcs_with_spillover(data, channel_names, path, val_range, spill=None):
                 spill = spill.loc[export_spill_names, export_spill_names]
                 spill_names = list(spill.columns)
                 # Use lowercase 'spillover' as that's what flowio normalizes to
-                metadata['spillover'] = ','.join(
-                    [str(len(spill_names)), *spill_names, *(str(value) for value in spill.to_numpy().ravel())]
-                )
+                metadata['spillover'] = serialize_spillover(spill)
             else:
                 print(f'Warning: No spillover matrix channels match export channels, skipping spillover')
                 spill = None
@@ -205,25 +206,13 @@ first_spill = spillovers[0]
 different_samples = [
     (adata.uns['filename'], matrix)
     for adata, matrix in zip(fdm.anndata_list_[1:], spillovers[1:])
-    if (first_spill is None) != (matrix is None)
-    or (first_spill is not None and matrix is not None and not first_spill.equals(matrix))
+    if not spillover_values_match(first_spill, matrix)
 ]
 if different_samples:
     first_file = fdm.anndata_list_[0].uns['filename']
     print(f'spillover compensation in file {[name for name, _ in different_samples]} different from file {first_file}')
     csv_path = os.path.join(save_path_data_handling, f'spillover_matrix_comparison_{date_time_str}.csv')
-    with open(csv_path, 'w', newline='', encoding='utf-8') as csvfile:
-        writer = csv.writer(csvfile)
-        writer.writerow(['Comparison of spillover compensation matrices'])
-        for filename, matrix in [(first_file, first_spill), *different_samples]:
-            writer.writerow([])
-            writer.writerow([f'File: {filename}'])
-            if matrix is None:
-                writer.writerow(['no spillover matrix'])
-            else:
-                writer.writerow(['', *matrix.columns])
-                for name, row in zip(matrix.index, matrix.to_numpy()):
-                    writer.writerow([name, *row])
+    write_spillover_comparison(csv_path, (first_file, first_spill), different_samples)
     print(f'spillover matrix comparison saved to: {csv_path}')
 
 # --- Apply spillover compensation if the FCS files contain a spillover matrix
@@ -273,9 +262,9 @@ if map_populations:
 spillover_matrix_for_export = None
 if train_uncomp and first_spill is not None and np.any(first_spill.to_numpy() != 0):
     original_names = original_channels_by_file[fdm.anndata_list_[0].uns['filename']]
-    retained_names = [name for name in original_names if name not in (delete_channels or [])]
-    channel_mapping = dict(zip(retained_names, fdm.anndata_list_[0].var_names))
-    spillover_matrix_for_export = first_spill.rename(index=channel_mapping, columns=channel_mapping)
+    spillover_matrix_for_export = remap_spillover_channels(
+        first_spill, original_names, fdm.anndata_list_[0].var_names, delete_channels
+    )
 
 # --- Check the number of events per sample
 # Create a dataframe with the columns sample and n_events, this df is an attribute of the FDM instance
