@@ -19,7 +19,7 @@ FLAG-X is used for the automatic classification of cell populations in flow cyto
 
 **config_xxx.yml** These files should be used to define parameters for one training-inference task. Depending on the task, not all channels of the fcs files are used for training and inference.
 
-**preprocess_fcs** adds a 1-based `event_nr` before downsampling, applies spillover compensation when a matrix is present. Channel deletion and optional harmonization use the same config settings as training. Each input produces a `_compensated.fcs` output; when no spillover matrix is present, its values are unchanged. Set `export_uncompensated_fcs: true` to additionally export `_uncompensated.fcs` with the original values and spillover matrix, when available. Spillover channels cannot be deleted when requesting the uncompensated output. 'event_nr' may be useful downstream to list events in populations of interest.
+**preprocess_fcs** adds a 1-based `event_nr` before downsampling, applies spillover compensation when a matrix is present. Channel deletion and optional harmonization use the same config settings as training. Each input produces a `_compensated.fcs` output. Set `export_uncompensated_fcs: true` to additionally export `_uncomp_w_spill.fcs` with the original values and spillover matrix, when available. 'event_nr' may be useful downstream to list events in populations of interest.
 
 **fcs_preselection** is a modification of fcs_inference described below. A simple training and inference loop applying gating with only few markers can be used to enrich cells of interest by differential downsampling in large fcs files.
 
@@ -47,6 +47,6 @@ Export data from cell populations of interest population-wise (one population pe
 
 **fcs_inference** calculates the assignment of cells in new files by similarity to the training populations based on the models generated above. The population statistics (cell numbers and (optional) fluorescence intensities) are exported as a CSV table with one row for each file. The MLP model is routinely used for this purpose. An FCS file, which can be used to verify the population assignment channel via color labeling, is also exported.
 
-Inference applies the same `delete_channels` and optional positional `harmonize_channels` settings as `training_from_fcs`, after compensation and before preprocessing. Use the same channel order and names as during training, including `trainchannels`, `calcchannels` and transformation cutoffs. The inference summary lists deleted channels once across all batches and, when harmonizing, the original and harmonized channel names.
+Inference applies the same `delete_channels` and optional positional `harmonize_channels` settings as `training_from_fcs`, after optional compensation and before preprocessing.
 
 Inference randomly downsamples each input file to a maximum `size_per_sample` events before batching, compensation and prediction. Population counts, medians, and exported FCS data describe the retained events, not the full input files. Files smaller than the limit are kept in full. Inference of larger numbers of files ist performed in batches. The file that takes a batch over `max_rows_per_batch` remains in that batch and the next file in the list is processed in a new batch. 

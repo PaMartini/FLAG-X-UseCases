@@ -40,11 +40,11 @@ class TrainingSpilloverTests(unittest.TestCase):
             'calcPARC': False,
         }
 
-    def write_sample(self, filename, spill):
+    def write_sample(self, filename, spill, channels=('A', 'B')):
         metadata = {} if spill is None else {'SPILLOVER': spill}
         with open(os.path.join(self.input_path, filename), 'wb') as output:
             flowio.create_fcs(
-                output, [10, 20, 7, 30, 40, 8], ['A', 'B', 'event_nr'],
+                output, [10, 20, 7, 30, 40, 8], [*channels, 'event_nr'],
                 metadata_dict=metadata,
             )
 
@@ -125,6 +125,37 @@ class TrainingSpilloverTests(unittest.TestCase):
         data, _, _ = self.run_training(4)
         self.assertEqual(data.text['spillover'], '1,X,1.0')
         self.assertFalse(any(
+            name.startswith('spillover_matrix_comparison_')
+            for name in os.listdir(os.path.join(self.temp.name, 'data_handling'))
+        ))
+
+    def test_same_matrix_values_with_different_channel_names(self):
+        self.write_sample('one.fcs', '2,A,B,1,0.5,0,1')
+        self.write_sample('two.fcs', '2,C,D,1,0.5,0,1', channels=('C', 'D'))
+        self.config.update(harmonize_channels=True, all_channels=['X', 'Y', 'event_nr'],
+                           trainchannels=['X', 'Y'])
+        data, _, _ = self.run_training(4)
+        self.assertEqual(data.text['spillover'], '2,X,Y,1.0,0.5,0.0,1.0')
+        self.assertFalse(any(
+            name.startswith('spillover_matrix_comparison_')
+            for name in os.listdir(os.path.join(self.temp.name, 'data_handling'))
+        ))
+
+    def test_similar_matrix_values_are_not_reported(self):
+        self.write_sample('one.fcs', '2,A,B,1,0.5,0,1')
+        self.write_sample('two.fcs', '2,A,B,1,0.500001,0,1')
+        self.run_training(4)
+        self.assertFalse(any(
+            name.startswith('spillover_matrix_comparison_')
+            for name in os.listdir(os.path.join(self.temp.name, 'data_handling'))
+        ))
+
+    def test_differently_sized_matrices_are_reported(self):
+        self.write_sample('one.fcs', '1,A,1')
+        self.write_sample('two.fcs', '2,A,B,1,0,0,1')
+        _, _, output = self.run_training(4)
+        self.assertIn("['two.fcs'] different from file one.fcs", output)
+        self.assertTrue(any(
             name.startswith('spillover_matrix_comparison_')
             for name in os.listdir(os.path.join(self.temp.name, 'data_handling'))
         ))

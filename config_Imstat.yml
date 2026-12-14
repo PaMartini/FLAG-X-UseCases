@@ -59,6 +59,6 @@ compute_dim_red: False
 # -- settings only relevant for inference, irrelevant for training scripts --
 max_rows_per_batch: 500000 # maximum number of lines to read in at once for inference. # 2 Mio is reasonable
 show_SOM: True # procedure is fast in inference
-calcchannels: ['56-PE'] # if fluorescence intensity per channel and population. population sizes are always calculated
-calc_populations: [1,2] # Optional list of MLP population labels for which to compute calcchannel medians.
+calcchannels: [] # if fluorescence intensity per channel and population. population sizes are always calculated
+calc_populations: [] # Optional list of MLP population labels for which to compute calcchannel medians.
          # Set to null or omit to use all predicted populations.
