@@ -5,6 +5,7 @@
 # expects column 'population' which is used as label for supervised training.
 # csv files are concatenated and tagged in a new column 'sample_id' by the script
 # expects column 'sample_idx' which is used to identify samples in the data matrix concatenated beforehand.
+# if a column FlowSOM_meta exists, it will scaled automatically during preprocessing
 # CSV format is detected per file: English (comma/decimal point) or German (semicolon/decimal comma).
 # before run: Check number and names of channels is consistent across samples (use separate script if needed)
 # provide parameters in yaml file. tested and running 2026-08-21
@@ -28,7 +29,7 @@ from check_input import csv_format
 
 # --- Define path to YAML!
 # --- selected Parameters for the workflow are drawn from YAML files -------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Tcell.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 training_data_path = config.get('path_sup_training')  # Path to the directory where the training data is stored
@@ -255,6 +256,9 @@ else:
     add_columns_names = ['SOM_1', 'SOM_2', 'y_pred_som', 'y_pred_mlp']
     scale_columns = ['SOM_1', 'SOM_2', 'y_pred_som',
                     'y_pred_mlp', 'sample_idx', 'population']
+
+if any('FlowSOM_meta' in adata.var_names for adata in fdm.anndata_list_):
+    scale_columns.append('FlowSOM_meta')
 
 # Paul: Add predictions for training data to be exported to FCS
 export_to_fcs(

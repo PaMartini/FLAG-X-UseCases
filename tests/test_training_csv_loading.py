@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import flowio
 import numpy as np
+from sklearn.cluster import AgglomerativeClustering
 
 
 SCRIPT = os.path.join(os.path.dirname(__file__), '..', 'training_from_fcs.py')
@@ -57,6 +58,45 @@ class TrainingCsvLoadingTests(unittest.TestCase):
         events = np.array(data.events).reshape(data.event_count, data.channel_count)
         np.testing.assert_array_equal(events[:, :3], [[1.5, 2.25, 7], [3.75, 4.5, 8]])
         np.testing.assert_array_equal(events[:, -1], [1, 2])
+
+    def test_flowsom_metaclustering_exports_scaled_labels_in_event_order(self):
+        self.write_csv('sample2.csv', 'A,B,event_nr\n1,2,7\n3,4,8\n')
+        self.write_csv('sample10.csv', 'A,B,event_nr\n5,6,9\n7,8,10\n')
+        self.config.update(calcFlowSOM_meta=True, SOM_dim=[4, 6])
+        codes = np.arange(48, dtype=float).reshape(4, 6, 2)
+        unit_ids = np.array([1, 24, 1, 24])
+        with patch('yaml.safe_load', return_value=self.config), \
+                patch('flagx.gating.SOMClassifier') as classifier:
+            classifier.return_value.som_.codebook = codes
+            classifier.return_value.transform.return_value = (None, np.zeros((4, 2)), unit_ids, None)
+            runpy.run_path(SCRIPT, run_name='__main__')
+
+        filename = next(name for name in os.listdir(self.temp.name) if name.endswith('.fcs'))
+        data = flowio.FlowData(os.path.join(self.temp.name, filename))
+        names = [data.text[f'p{i}n'] for i in range(1, data.channel_count + 1)]
+        events = np.array(data.events).reshape(data.event_count, data.channel_count)
+        labels = AgglomerativeClustering(n_clusters=20, linkage='average').fit_predict(codes.reshape(-1, 2))
+        event_labels = labels[unit_ids - 1]
+        expected = np.interp(event_labels, (event_labels.min(), event_labels.max()), (0, 1000))
+        np.testing.assert_allclose(events[:, names.index('FlowSOM_meta')], expected)
+        self.assertEqual(set(expected), {0, 1000})
+        np.testing.assert_array_equal(events[:, names.index('sample_id')], [1, 1, 2, 2])
+        summary_name = next(name for name in os.listdir(self.temp.name) if name.endswith('.txt'))
+        with open(os.path.join(self.temp.name, summary_name), encoding='utf-8') as summary:
+            self.assertIn('"calcFlowSOM_meta": True', summary.read())
+
+    def test_flowsom_metaclustering_requires_20_som_nodes(self):
+        self.config['calcFlowSOM_meta'] = True
+        with patch('yaml.safe_load', return_value=self.config), \
+                self.assertRaisesRegex(ValueError, 'at least 20 SOM nodes'):
+            runpy.run_path(SCRIPT, run_name='__main__')
+
+    def test_flowsom_metaclustering_rejects_existing_output_channel(self):
+        self.write_csv('sample.csv', 'A,B,FlowSOM_meta\n1,2,3\n')
+        self.config.update(calcFlowSOM_meta=True, SOM_dim=[4, 5])
+        with patch('yaml.safe_load', return_value=self.config), \
+                self.assertRaisesRegex(ValueError, 'FlowSOM_meta already exists'):
+            runpy.run_path(SCRIPT, run_name='__main__')
 
     def test_ambiguous_header_is_reported(self):
         self.write_csv('ambiguous.csv', 'A,B;event_nr\n1,2;3\n')

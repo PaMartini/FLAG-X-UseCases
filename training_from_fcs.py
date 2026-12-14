@@ -7,7 +7,8 @@
 # Sample_id channel is added by script to tag the different files
 # config parameters drawn from yaml files, select and configure suitable file 
 # works with FCS, LMD and CSV files (English or German CSV format)
-# differences in channel names across files are now handled by the channel_harmonize_module
+# differences in channel names across files are now handled by the channel_harmonize_module (optional)
+# optional use of Flow-SOM like metaclustering of SOM nodes into predefined number of clusters
 # optional training with uncompensated data, spillover matrix is then exported with fcs
 # optional import of csv table containing previouspopulation assignments
 # tested and running 2026-11-30
@@ -62,6 +63,12 @@ upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is 
 upscale_val = dict(upscale_val_list)
 calcTSNE = config.get('calcTSNE')
 calcPARC = config.get('calcPARC')
+calcFlowSOM_meta = config.get('calcFlowSOM_meta')
+FlowSOM_meta_clusters = config.get('FlowSOM_meta_clusters')
+
+if calcFlowSOM_meta and np.prod(SOM_dim) < 20:
+    raise ValueError('calcFlowSOM_meta requires at least 20 SOM nodes')
+
 
 # --- Write FCS with optional spillover matrix (similar to preprocess_fcs.py)
 def write_fcs_with_spillover(data, channel_names, path, val_range, spill=None):
@@ -262,6 +269,14 @@ fdm.anndata_list_ = prepare_channels(
     fdm.anndata_list_, delete_channels, harmonize_channels, all_channels
 )
 
+if calcFlowSOM_meta:
+    for adata in fdm.anndata_list_:
+        if 'FlowSOM_meta' in adata.var_names:
+            raise ValueError(
+                f"{adata.uns['filename']}: FlowSOM_meta already exists; "
+                "add it to delete_channels before calculating metaclusters"
+            )
+
 if map_populations:
     for adata in fdm.anndata_list_:
         if 'event_nr' not in adata.var_names:
@@ -358,10 +373,19 @@ som_clf.fit(X=x_train_shuffled, y=y_dummy)
 # som_clf.save(filename='som_classifier.pkl', filepath=save_path)
 
 # Paul: For in computing dimensionality reductions use unshuffled data for clean data export
-_, x_som, _, _ = som_clf.transform(x_train)
+_, x_som, som_unit_ids, _ = som_clf.transform(x_train)
 
 time_c = datetime.now()
 timesom = time_c - time_b
+
+# --- FlowSOM-style metaclustering (optional)
+if calcFlowSOM_meta:
+    from sklearn.cluster import AgglomerativeClustering
+
+    print('computing FlowSOM-style metaclustering...')
+    som_codes = som_clf.som_.codebook.reshape(-1, x_train.shape[1])
+    node_labels = AgglomerativeClustering(n_clusters=FlowSOM_meta_clusters, linkage='average').fit_predict(som_codes)
+    flowsom_meta_labels = node_labels[som_unit_ids - 1]
 
 # --- t-SNE (optional)
 if calcTSNE:
@@ -403,6 +427,12 @@ if calcPARC:
     ])
     add_columns_names.append('PARC_labels')
     scale_columns.append('PARC_labels')
+if calcFlowSOM_meta:
+    add_columns.append([
+        flowsom_meta_labels[starting_indices[i]: starting_indices[i + 1]] for i in range(len(num_events))
+    ])
+    add_columns_names.append('FlowSOM_meta')
+    scale_columns.append('FlowSOM_meta')
 
 if all('population' in adata.var_names for adata in fdm.anndata_list_):
     scale_columns.append('population')
@@ -506,6 +536,9 @@ with open(os.path.join(save_path, f'fcs_unsup_training_{date_time_str}.txt'), 'a
         f.write(f'"FSSS upscale factor": {upscale_val_list}\n')
     f.write(f'"calcTSNE": {calcTSNE}\n')    
     f.write(f'"calcPARC": {calcPARC}\n')
+    f.write(f'"calculateFlowSOM metaclustering": {bool(calcFlowSOM_meta)}\n')
+    if calcFlowSOM_meta:
+        f.write(f'"FlowSOM meta clusters": {FlowSOM_meta_clusters}\n')
     f.write(f'"SOM_dim": {SOM_dim}\n')
     f.write(f'"SOM_epochs": {SOM_epochs}\n')
     f.write(f'"val_range": {val_range}\n')
