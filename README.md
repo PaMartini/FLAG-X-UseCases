@@ -13,7 +13,7 @@ FLAG-X is used for the automatic classification of cell populations in flow cyto
 
 ### Data Verification and Preparation
 
-**check_input** helps to verify which channels are present in the files and whether they match across all files.
+**check_input** helps to verify which channels are present in the files and whether they match across all files. It also writes a concise metadata summary for `.h5ad` files, including declared and observed modalities and categories.
 
 **csv_format** Assigns the same channel names to all files. If necessary, deletes individual channels that are not present in all files.
 

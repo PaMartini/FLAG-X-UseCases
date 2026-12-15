@@ -1,5 +1,8 @@
 # Check channel names and FCS/LMD compensation matrices without loading event data.
 # Useful to check if a list of files contains identical channels and channel names.
+# It also writes a concise metadata summary for `.h5ad` files, including declared and 
+#   observed modalities and categories, and the number of sample IDs per per observed category. 
+#   A sample appearing in multiple categories is counted in each.
 # CSV files may use English (comma-separated) or German (semicolon-separated) format.
 # Change input_path to select the folder to check.
 
@@ -77,14 +80,75 @@ def input_details(data_path, filename):
     return channels, has_compensation
 
 
+def h5ad_details(path, report):
+    import anndata as ad
+
+    adata = ad.read_h5ad(path, backed='r')
+    try:
+        report.write(f"AnnData shape: {adata.n_obs} observations x {adata.n_vars} variables\n")
+        for name, table in (('obs', adata.obs), ('var', adata.var)):
+            report.write(f"\n{name} metadata columns and dtypes:\n")
+            if table.columns.empty:
+                report.write("(none)\n")
+            else:
+                for column, dtype in table.dtypes.items():
+                    report.write(f"{column}: {dtype}\n")
+            report.write(f"{name} preview (first 5 rows):\n{table.head().to_string()}\n")
+
+        for column, label in (('modality', 'modalities'), ('category', 'categories')):
+            if column in adata.obs:
+                values = adata.obs[column]
+                occurring = values.dropna().unique().tolist()
+                if isinstance(values.dtype, pd.CategoricalDtype):
+                    all_values = values.cat.categories.tolist()
+                else:
+                    all_values = occurring
+                report.write(f"\nAll {label}: {all_values}\n")
+                report.write(f"{label.capitalize()} occurring in file (non-null): {occurring}\n")
+            else:
+                report.write(f"\nAll {label}: unavailable (no '{column}' column in obs)\n")
+                report.write(f"{label.capitalize()} occurring in file: unavailable\n")
+
+        if 'sample_id' in adata.obs:
+            report.write(f"\nNumber of samples (distinct non-null sample_id): "
+                         f"{adata.obs['sample_id'].nunique()}\n")
+        else:
+            report.write("\nNumber of samples: unavailable (no 'sample_id' column in obs)\n")
+
+        if 'category' in adata.obs and 'sample_id' in adata.obs:
+            counts = adata.obs.groupby('category', observed=True)['sample_id'].nunique()
+            report.write("\nSamples per category (distinct non-null sample_id; "
+                         "missing categories excluded):\n")
+            if counts.empty:
+                report.write("(none)\n")
+            for category, count in counts.items():
+                report.write(f"{category}: {count}\n")
+        else:
+            report.write("\nSamples per category: unavailable "
+                         "(requires 'category' and 'sample_id' columns in obs)\n")
+
+        report.write(f"\nuns keys: {list(adata.uns.keys())}\n")
+        for key, value in adata.uns.items():
+            description = repr(value)
+            if len(description) > 1000:
+                description = description[:997] + '...'
+            report.write(f"uns[{key!r}]: {description}\n")
+
+        for name in ('layers', 'obsm', 'varm', 'obsp', 'varp'):
+            report.write(f"{name} keys: {list(getattr(adata, name).keys())}\n")
+        return adata.var_names.tolist()
+    finally:
+        adata.file.close()
+
+
 def main():
     input_list = sorted(
         name for name in os.listdir(input_path)
         if os.path.isfile(os.path.join(input_path, name))
-        and name.lower().endswith(('.csv', '.fcs', '.lmd'))
+        and name.lower().endswith(('.csv', '.fcs', '.lmd', '.h5ad'))
     )
     if not input_list:
-        raise FileNotFoundError(f'No CSV, FCS or LMD files found in {input_path}')
+        raise FileNotFoundError(f'No CSV, FCS, LMD or H5AD files found in {input_path}')
     print(input_list)
     os.makedirs(output_path, exist_ok=True)
     date_time_str = datetime.now().strftime("%Y-%m-%d_%H-%M")
@@ -95,9 +159,13 @@ def main():
     combination_channels = {}
     with open(report_path, 'a', encoding='utf-8') as f:
         if f.tell() == 0:
-            f.write(f"check_input_{date_time_str} list of files and channels\n\n")
+            f.write(f"check_input_{date_time_str} list of files, channels and metadata\n\n")
         for filename in input_list:
-            channels, has_compensation = input_details(input_path, filename)
+            if filename.lower().endswith('.h5ad'):
+                channels = h5ad_details(os.path.join(input_path, filename), f)
+                has_compensation = None
+            else:
+                channels, has_compensation = input_details(input_path, filename)
             combination = frozenset(Counter(channels).items())
             combination_counts[combination] += 1
             combination_channels.setdefault(combination, channels)

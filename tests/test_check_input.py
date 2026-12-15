@@ -160,9 +160,91 @@ class CheckInputTests(unittest.TestCase):
                 report = f.read()
             self.assertTrue(report.endswith(
                 "\nChannel combinations (this run; channel order ignored):\n"
-                "2 files with channel combination: ['A', 'B']\n"
-                "1 files with channel combination: ['A', 'C']\n"
+                "2 files with channel combination: \n"
+                "['A', 'B']\n"
+                "1 files with channel combination: \n"
+                "['A', 'C']\n"
             ))
+
+    def test_summary_includes_h5ad_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_dir = os.path.join(directory, 'input')
+            output_dir = os.path.join(directory, 'output')
+            os.mkdir(input_dir)
+            AnnData(
+                X=np.zeros((2, 2)),
+                obs=pd.DataFrame({
+                    'sample_id': ['s1', 's2'],
+                    'modality': pd.Categorical(['RNA', 'RNA'], categories=['RNA', 'ATAC']),
+                    'category': pd.Categorical(['normal', 'normal'], categories=['normal', 'unused']),
+                }, index=['cell1', 'cell2']),
+                var=pd.DataFrame({'kind': ['scatter', 'fluorescence']}, index=['FSC', 'CD3']),
+                uns={'source': 'test'},
+            ).write_h5ad(os.path.join(input_dir, 'sample.h5ad'))
+
+            with patch.object(check_input, 'input_path', input_dir), \
+                    patch.object(check_input, 'output_path', output_dir):
+                check_input.main()
+
+            with open(os.path.join(output_dir, os.listdir(output_dir)[0]), encoding='utf-8') as f:
+                report = f.read()
+            self.assertIn('AnnData shape: 2 observations x 2 variables', report)
+            self.assertIn('sample_id: object', report)
+            self.assertIn('kind: object', report)
+            self.assertIn("uns['source']: 'test'", report)
+            self.assertIn("All modalities: ['RNA', 'ATAC']", report)
+            self.assertIn("Modalities occurring in file (non-null): ['RNA']", report)
+            self.assertIn("All categories: ['normal', 'unused']", report)
+            self.assertIn("Categories occurring in file (non-null): ['normal']", report)
+            self.assertIn("Number of samples (distinct non-null sample_id): 2", report)
+            self.assertIn("missing categories excluded):\nnormal: 2\n", report)
+            self.assertIn("['FSC', 'CD3']", report)
+
+    def test_h5ad_categories_and_samples_missing_or_non_categorical(self):
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            for name, obs, expected in [
+                ('absent', pd.DataFrame(index=['c1']), [
+                    "All categories: unavailable (no 'category' column in obs)",
+                    "Number of samples: unavailable (no 'sample_id' column in obs)",
+                    "Samples per category: unavailable",
+                ]),
+                ('numeric', pd.DataFrame({
+                    'category': [1.0, 2.0, np.nan, 1.0],
+                    'sample_id': [10.0, 10.0, np.nan, 20.0],
+                }, index=['c1', 'c2', 'c3', 'c4']), [
+                    "All categories: [1.0, 2.0]",
+                    "Categories occurring in file (non-null): [1.0, 2.0]",
+                    "Number of samples (distinct non-null sample_id): 2",
+                    "missing categories excluded):\n1.0: 2\n2.0: 1\n",
+                ]),
+            ]:
+                with self.subTest(name=name):
+                    path = os.path.join(directory, name + '.h5ad')
+                    AnnData(X=np.zeros((len(obs), 1)), obs=obs).write_h5ad(path)
+                    report = StringIO()
+                    check_input.h5ad_details(path, report)
+                    for line in expected:
+                        self.assertIn(line, report.getvalue())
+
+    def test_h5ad_samples_per_category_counts_unique_non_null_ids(self):
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'sample.h5ad')
+            obs = pd.DataFrame({
+                'category': pd.Categorical(
+                    ['A', 'A', 'A', 'B', 'B', None],
+                    categories=['A', 'B', 'unused'],
+                ),
+                'sample_id': [1.0, 1.0, 2.0, 1.0, np.nan, 3.0],
+            }, index=['c1', 'c2', 'c3', 'c4', 'c5', 'c6'])
+            AnnData(X=np.zeros((len(obs), 1)), obs=obs).write_h5ad(path)
+            report = StringIO()
+            check_input.h5ad_details(path, report)
+            self.assertIn("missing categories excluded):\nA: 2\nB: 1\n", report.getvalue())
+            self.assertNotIn("\nunused: 0\n", report.getvalue())
 
     def test_report_includes_supported_files_and_ignores_other_entries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -196,14 +278,16 @@ class CheckInputTests(unittest.TestCase):
             with open(os.path.join(output_dir, os.listdir(output_dir)[0]), encoding='utf-8') as f:
                 self.assertEqual(
                     f.read(),
-                    "check_input_2026-11-07_16-58 list of files and channels\n"
+                    "check_input_2026-11-07_16-58 list of files, channels and metadata\n\n"
                     + (
                         "a.CSV\n['FS INT', 'CD3']\n"
                         "b.FCS\nwith compensation matrix\n['CD3', 'FS INT']\n"
                         "c.LMD\nno compensation matrix\n['FS INT', 'CD4']\n"
                         "\nChannel combinations (this run; channel order ignored):\n"
-                        "2 files with channel combination: ['FS INT', 'CD3']\n"
-                        "1 files with channel combination: ['FS INT', 'CD4']\n"
+                        "2 files with channel combination: \n"
+                        "['FS INT', 'CD3']\n"
+                        "1 files with channel combination: \n"
+                        "['FS INT', 'CD4']\n"
                     ) * 2,
                 )
 
