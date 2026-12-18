@@ -1,19 +1,42 @@
 # settings for Sysmex data files
-trainchannels: ['Side Scatter Signal', 'Side Fluorescence Signal', 'Forward Scatter Signal', 'Forward Scatter Pulse Width Signal']
+
+# -- data loading paths --
+path_unsup_training: './data/training'
+path_sup_training: './data/training_supervised'
+path_concat: './data/concat_in'
+path_preselect: './data/preselect'
+path_inference: './data/testing'
+path_models: './data/models' # also contains the pop_assign CSV when mapping populations
+# -- data saving paths
+save_path_unsup_training: './results/unsupervised_training'
+save_path_sup_training: './results/supervised_training'
+save_path_concat: './results/concat_out'
+save_path_preselect: './results/preselection'
+save_path_inference: './results/inference'
+
+import_format_priority: ['fcs', 'lmd', 'csv'] # order: most to least preferred
+harmonize_channels: false
+trainchannels: ['SSC', 'SFL', 'FSC', 'FSCW']
 # WDF, WPC: ['Side Scatter Signal', 'Side Fluorescence Signal', 'Forward Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WNR: ['Side Fluorescence Signal', 'Forward Scatter Signal', 'Side Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WDF short names: ['SSC', 'SFL', 'FSC', 'FSCW']
-size_per_sample: 200000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
+size_per_sample: 1000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
 SOM_dim:
-  - 10
-  - 10
+  - 15
+  - 15
 SOM_epochs: 100
 val_range: [0, 256] # 262144 for BD, 1048576 for Coulter Navios, 256 for Sysmex
+add_noise: false # set to True to add noise to the data during preprocessing
+noise_std: 0.01 # standard deviation of the Gaussian noise added during preprocessing
 trafo_arcsinh: True # if False set cut offs for log trafo
 arcsinh_div: 30  # 30 recommended for Sysmex files
 calcTSNE: True # Only relevant for unsupervised training. for inference, check compute_dim_red below
+calcPARC: False
+calcFlowSOM_meta: False # average-linkage metaclustering of SOM nodes into 20 groups (like FlowSOM)
+FlowSOM_meta_clusters: 20 # number of metaclustering groups
+
 # -- the following only relevant for inference, irrelevant for training scripts --
 compute_dim_red: True # set to false for inference, if only tabular results are of interest
 calcchannels: ['Side Fluorescence Signal', 'Forward Scatter Signal', 'Side Scatter Signal', 'Forward Scatter Pulse Width Signal']
-calc_populations: [1,2,3,4,5] # Optional list of MLP population labels for which to compute calcchannel medians.
+calc_populations: [] # Optional list of MLP population labels for which to compute calcchannel medians.
          # Set to null or omit to use all predicted populations.

@@ -156,7 +156,12 @@ class CheckInputTests(unittest.TestCase):
                     f.write(header + '\n1,2\n')
             with patch.object(check_input, 'input_path', input_dir), patch.object(check_input, 'output_path', output_dir):
                 check_input.main()
-            with open(os.path.join(output_dir, os.listdir(output_dir)[0]), encoding='utf-8') as f:
+            report_path = next(
+                os.path.join(output_dir, name)
+                for name in os.listdir(output_dir)
+                if name.endswith('.txt')
+            )
+            with open(report_path, encoding='utf-8') as f:
                 report = f.read()
             self.assertTrue(report.endswith(
                 "\nChannel combinations (this run; channel order ignored):\n"
@@ -186,9 +191,14 @@ class CheckInputTests(unittest.TestCase):
                     patch.object(check_input, 'output_path', output_dir):
                 check_input.main()
 
-            with open(os.path.join(output_dir, os.listdir(output_dir)[0]), encoding='utf-8') as f:
+            report_path = next(
+                os.path.join(output_dir, name)
+                for name in os.listdir(output_dir)
+                if name.endswith('.txt')
+            )
+            with open(report_path, encoding='utf-8') as f:
                 report = f.read()
-            self.assertIn('AnnData shape: 2 observations x 2 variables', report)
+            self.assertIn('sample.h5ad\nAnnData shape: 2 observations x 2 variables', report)
             self.assertIn('sample_id: object', report)
             self.assertIn('kind: object', report)
             self.assertIn("uns['source']: 'test'", report)
@@ -197,8 +207,62 @@ class CheckInputTests(unittest.TestCase):
             self.assertIn("All categories: ['normal', 'unused']", report)
             self.assertIn("Categories occurring in file (non-null): ['normal']", report)
             self.assertIn("Number of samples (distinct non-null sample_id): 2", report)
-            self.assertIn("missing categories excluded):\nnormal: 2\n", report)
+            self.assertRegex(
+                report, r"No\.\s+category\s+sample_count\n\s*1\s+normal\s+2\n\s*2\s+unused\s+0\n"
+            )
             self.assertIn("['FSC', 'CD3']", report)
+
+    def test_multiple_h5ad_reports_identify_each_metadata_section(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_dir = os.path.join(directory, 'input')
+            output_dir = os.path.join(directory, 'output')
+            os.mkdir(input_dir)
+            for filename, rows in [('a.h5ad', 1), ('b.h5ad', 2)]:
+                AnnData(X=np.zeros((rows, 1))).write_h5ad(os.path.join(input_dir, filename))
+            with patch.object(check_input, 'input_path', input_dir), \
+                    patch.object(check_input, 'output_path', output_dir):
+                check_input.main()
+            report_path = next(
+                os.path.join(output_dir, name)
+                for name in os.listdir(output_dir)
+                if name.endswith('.txt')
+            )
+            with open(report_path, encoding='utf-8') as f:
+                report = f.read()
+            self.assertIn('a.h5ad\nAnnData shape: 1 observations x 1 variables', report)
+            self.assertIn('b.h5ad\nAnnData shape: 2 observations x 1 variables', report)
+            self.assertEqual(report.count('a.h5ad\n'), 1)
+            self.assertEqual(report.count('b.h5ad\n'), 1)
+
+    def test_h5ad_exports_distinct_sample_category_pairs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_dir = os.path.join(directory, 'input')
+            output_dir = os.path.join(directory, 'output')
+            os.mkdir(input_dir)
+            AnnData(
+                X=np.zeros((5, 1)),
+                obs=pd.DataFrame({
+                    'sample_id': [1.5, 1.5, 2.0, None, 2.0],
+                    'category': ['A', 'B', 'A', 'C', None],
+                }, index=['c1', 'c2', 'c3', 'c4', 'c5']),
+            ).write_h5ad(os.path.join(input_dir, 'sample.h5ad'))
+
+            with patch.object(check_input, 'input_path', input_dir), \
+                    patch.object(check_input, 'output_path', output_dir), \
+                    patch.object(check_input, 'datetime') as clock:
+                clock.now.return_value = datetime(2026, 11, 7, 16, 58)
+                check_input.main()
+
+            csv_path = os.path.join(output_dir, 'sample_categories_sample_2026-11-07_16-58.csv')
+            with open(csv_path, encoding='utf-8') as f:
+                self.assertEqual(
+                    f.read(),
+                    'sample_id;category\n'
+                    '1,5;A\n'
+                    '1,5;B\n'
+                    '2,0;A\n'
+                    '2,0;\n',
+                )
 
     def test_h5ad_categories_and_samples_missing_or_non_categorical(self):
         from io import StringIO
@@ -207,8 +271,10 @@ class CheckInputTests(unittest.TestCase):
             for name, obs, expected in [
                 ('absent', pd.DataFrame(index=['c1']), [
                     "All categories: unavailable (no 'category' column in obs)",
+                    "All machines: unavailable (no 'machine' column in obs)",
                     "Number of samples: unavailable (no 'sample_id' column in obs)",
                     "Samples per category: unavailable",
+                    "Samples per machine: unavailable",
                 ]),
                 ('numeric', pd.DataFrame({
                     'category': [1.0, 2.0, np.nan, 1.0],
@@ -217,7 +283,8 @@ class CheckInputTests(unittest.TestCase):
                     "All categories: [1.0, 2.0]",
                     "Categories occurring in file (non-null): [1.0, 2.0]",
                     "Number of samples (distinct non-null sample_id): 2",
-                    "missing categories excluded):\n1.0: 2\n2.0: 1\n",
+                    " No.  category  sample_count\n"
+                    "   1       1.0             2\n   2       2.0             1\n",
                 ]),
             ]:
                 with self.subTest(name=name):
@@ -243,8 +310,47 @@ class CheckInputTests(unittest.TestCase):
             AnnData(X=np.zeros((len(obs), 1)), obs=obs).write_h5ad(path)
             report = StringIO()
             check_input.h5ad_details(path, report)
-            self.assertIn("missing categories excluded):\nA: 2\nB: 1\n", report.getvalue())
-            self.assertNotIn("\nunused: 0\n", report.getvalue())
+            self.assertRegex(
+                report.getvalue(),
+                r"No\.\s+category\s+sample_count\n"
+                r"\s*1\s+A\s+2\n\s*2\s+B\s+1\n\s*3\s+unused\s+0\n",
+            )
+
+    def test_h5ad_machine_summary_counts_distinct_samples(self):
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'sample.h5ad')
+            obs = pd.DataFrame({
+                'machine': pd.Categorical(
+                    ['M1', 'M1', 'M2', 'M2', None],
+                    categories=['M1', 'M2', 'unused'],
+                ),
+                'sample_id': ['s1', 's1', 's1', None, 's2'],
+            }, index=['c1', 'c2', 'c3', 'c4', 'c5'])
+            AnnData(X=np.zeros((len(obs), 1)), obs=obs).write_h5ad(path)
+            report = StringIO()
+            check_input.h5ad_details(path, report)
+            text = report.getvalue()
+            self.assertIn("All machines: ['M1', 'M2', 'unused']", text)
+            self.assertIn("Machines occurring in file (non-null): ['M1', 'M2']", text)
+            self.assertIn("Samples per machine (distinct non-null sample_id; missing machines excluded):", text)
+            self.assertRegex(
+                text, r"No\.\s+machine\s+sample_count\n"
+                r"\s*1\s+M1\s+1\n\s*2\s+M2\s+1\n\s*3\s+unused\s+0\n",
+            )
+
+    def test_h5ad_machine_summary_without_sample_ids(self):
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'sample.h5ad')
+            obs = pd.DataFrame({'machine': [1.0, 2.0, np.nan]}, index=['c1', 'c2', 'c3'])
+            AnnData(X=np.zeros((len(obs), 1)), obs=obs).write_h5ad(path)
+            report = StringIO()
+            check_input.h5ad_details(path, report)
+            self.assertIn("All machines: [1.0, 2.0]", report.getvalue())
+            self.assertIn("Samples per machine: unavailable", report.getvalue())
 
     def test_report_includes_supported_files_and_ignores_other_entries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -275,7 +381,12 @@ class CheckInputTests(unittest.TestCase):
                 [call.args[1] for call in load.call_args_list],
                 ['a.CSV', 'b.FCS', 'c.LMD'] * 2,
             )
-            with open(os.path.join(output_dir, os.listdir(output_dir)[0]), encoding='utf-8') as f:
+            report_path = next(
+                os.path.join(output_dir, name)
+                for name in os.listdir(output_dir)
+                if name.endswith('.txt')
+            )
+            with open(report_path, encoding='utf-8') as f:
                 self.assertEqual(
                     f.read(),
                     "check_input_2026-11-07_16-58 list of files, channels and metadata\n\n"

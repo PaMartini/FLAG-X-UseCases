@@ -41,7 +41,7 @@ from openTSNE import TSNE
 # --- select YAML file! ---
 
 # selected Parameters for the workflow are drawn from YAML files
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Sysmex.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 save_path = config.get('save_path_unsup_training')
@@ -62,8 +62,12 @@ trafo_arcsinh = config.get('trafo_arcsinh')
 arcsinh_div = config.get('arcsinh_div')
 channel_name_to_cutoff = config.get('channel_name_to_cutoff')
 multiply_FSSS = config.get('multiply_FSSS')
-upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
-upscale_val = dict(upscale_val_list)
+if multiply_FSSS:
+    upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
+    upscale_val = dict(upscale_val_list)
+add_noise = config.get('add_noise')
+if add_noise:
+    noise_std = config.get('noise_std')  # standard deviation of the Gaussian noise added to the transformed training data if add_noise is true
 calcTSNE = config.get('calcTSNE')
 calcPARC = config.get('calcPARC')
 calcFlowSOM_meta = config.get('calcFlowSOM_meta')
@@ -320,6 +324,9 @@ num_events = [x.shape[0] for x in data_matrices]
 starting_indices = np.cumsum([0, ] + num_events)
 # Concatenate
 x_train = np.concatenate(data_matrices, axis=0)
+# Optional: add Gaussian noise to the transformed training data only; exported data stays unchanged.
+if add_noise:
+    x_train = x_train + np.random.default_rng().normal(0.0, noise_std, size=x_train.shape)
 # df_x_train = pd.DataFrame(x_train, columns=channels)
 # df_x_train.to_csv(os.path.join(save_path, f'x_train_{date_time_str}.csv'), index=False, decimal=',', sep=';')
 
@@ -426,6 +433,12 @@ if calcFlowSOM_meta:
 if all('population' in adata.var_names for adata in fdm.anndata_list_):
     scale_columns.append('population')
 
+if all('category' in adata.var_names for adata in fdm.anndata_list_):
+    scale_columns.append('category')
+
+if all('machine' in adata.var_names for adata in fdm.anndata_list_):
+    scale_columns.append('machine')
+
 # Get all available channels for export (not just training channels)
 # This includes all original channels (event_nr comes from input files)
 export_all_channels = list(fdm.anndata_list_[0].var_names)
@@ -504,6 +517,8 @@ with open(os.path.join(save_path, f'fcs_unsup_training_{date_time_str}.txt'), 'a
         f.write(f'"harmonized channels": {all_channels}\n')
     f.write(f'"large samples downsampled to": {size_per_sample}\n')
     f.write(f'"training channels": {trainchannels}\n')
+    f.write(f'"noise added to transformed training data": {bool(add_noise)}'
+            f'{f" (Gaussian, std {noise_std})" if add_noise else ""}\n')
     f.write(f'"training with uncompensated data": {train_uncomp}\n')
     f.write(f'"map populations": {bool(map_populations)}\n')
     if map_populations:

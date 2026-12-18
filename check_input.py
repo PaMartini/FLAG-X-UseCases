@@ -1,8 +1,8 @@
 # Check channel names and FCS/LMD compensation matrices without loading event data.
 # Useful to check if a list of files contains identical channels and channel names.
-# It also writes a concise metadata summary for `.h5ad` files, including declared and 
-#   observed modalities and categories, and the number of sample IDs per per observed category. 
-#   A sample appearing in multiple categories is counted in each.
+# It also writes a concise metadata summary for `.h5ad` files, including declared and
+#   observed modalities, categories and machines, and sample counts per category and machine.
+#   A sample appearing in multiple categories or machines is counted in each.
 # CSV files may use English (comma-separated) or German (semicolon-separated) format.
 # Change input_path to select the folder to check.
 
@@ -80,7 +80,15 @@ def input_details(data_path, filename):
     return channels, has_compensation
 
 
-def h5ad_details(path, report):
+def sample_counts_by_column(obs, column):
+    return obs.groupby(column, observed=False)['sample_id'].nunique()
+
+
+def sample_counts_by_category(obs):
+    return sample_counts_by_column(obs, 'category')
+
+
+def h5ad_details(path, report, sample_categories_path=None):
     import anndata as ad
 
     adata = ad.read_h5ad(path, backed='r')
@@ -95,7 +103,7 @@ def h5ad_details(path, report):
                     report.write(f"{column}: {dtype}\n")
             report.write(f"{name} preview (first 5 rows):\n{table.head().to_string()}\n")
 
-        for column, label in (('modality', 'modalities'), ('category', 'categories')):
+        for column, label in (('modality', 'modalities'), ('category', 'categories'), ('machine', 'machines')):
             if column in adata.obs:
                 values = adata.obs[column]
                 occurring = values.dropna().unique().tolist()
@@ -112,20 +120,39 @@ def h5ad_details(path, report):
         if 'sample_id' in adata.obs:
             report.write(f"\nNumber of samples (distinct non-null sample_id): "
                          f"{adata.obs['sample_id'].nunique()}\n")
+            if sample_categories_path is not None:
+                sample_categories = adata.obs[['sample_id']].copy()
+                if 'category' in adata.obs:
+                    sample_categories['category'] = adata.obs['category']
+                else:
+                    sample_categories['category'] = pd.NA
+                sample_categories = sample_categories.dropna(
+                    subset=['sample_id']
+                ).drop_duplicates()
+                sample_categories.to_csv(
+                    sample_categories_path, sep=';', decimal=',', index=False
+                )
+                report.write(f"Sample/category CSV: {sample_categories_path}\n")
         else:
             report.write("\nNumber of samples: unavailable (no 'sample_id' column in obs)\n")
+            if sample_categories_path is not None:
+                report.write("Sample/category CSV: unavailable "
+                             "(no 'sample_id' column in obs)\n")
 
-        if 'category' in adata.obs and 'sample_id' in adata.obs:
-            counts = adata.obs.groupby('category', observed=True)['sample_id'].nunique()
-            report.write("\nSamples per category (distinct non-null sample_id; "
-                         "missing categories excluded):\n")
-            if counts.empty:
-                report.write("(none)\n")
-            for category, count in counts.items():
-                report.write(f"{category}: {count}\n")
-        else:
-            report.write("\nSamples per category: unavailable "
-                         "(requires 'category' and 'sample_id' columns in obs)\n")
+        for column, plural in (('category', 'categories'), ('machine', 'machines')):
+            if column in adata.obs and 'sample_id' in adata.obs:
+                counts = sample_counts_by_column(adata.obs, column)
+                report.write(f"\nSamples per {column} (distinct non-null sample_id; "
+                             f"missing {plural} excluded):\n")
+                if counts.empty:
+                    report.write("(none)\n")
+                else:
+                    table = counts.reset_index(name='sample_count')
+                    table.insert(0, 'No.', range(1, len(table) + 1))
+                    report.write(table.to_string(index=False) + '\n')
+            else:
+                report.write(f"\nSamples per {column}: unavailable "
+                             f"(requires '{column}' and 'sample_id' columns in obs)\n")
 
         report.write(f"\nuns keys: {list(adata.uns.keys())}\n")
         for key, value in adata.uns.items():
@@ -161,15 +188,21 @@ def main():
         if f.tell() == 0:
             f.write(f"check_input_{date_time_str} list of files, channels and metadata\n\n")
         for filename in input_list:
+            f.write(filename + "\n")
             if filename.lower().endswith('.h5ad'):
-                channels = h5ad_details(os.path.join(input_path, filename), f)
+                sample_categories_path = os.path.join(
+                    output_path,
+                    f"sample_categories_{os.path.splitext(filename)[0]}_{date_time_str}.csv",
+                )
+                channels = h5ad_details(
+                    os.path.join(input_path, filename), f, sample_categories_path
+                )
                 has_compensation = None
             else:
                 channels, has_compensation = input_details(input_path, filename)
             combination = frozenset(Counter(channels).items())
             combination_counts[combination] += 1
             combination_channels.setdefault(combination, channels)
-            f.write(filename + "\n")
             if has_compensation is not None:
                 status = 'with compensation matrix' if has_compensation else 'no compensation matrix'
                 f.write(status + "\n")
