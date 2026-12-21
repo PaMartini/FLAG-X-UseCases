@@ -96,7 +96,7 @@ class TrainingSpilloverTests(unittest.TestCase):
         self.assertEqual(names, ['X', 'Y', 'event_nr', 'SOM_1', 'SOM_2', 'sample_id'])
         events = np.array(data.events).reshape(data.event_count, data.channel_count)
         np.testing.assert_array_equal(events[:, :3], [[10, 20, 7], [30, 40, 8]] * 2)
-        np.testing.assert_array_equal(events[:, -1], [1, 1, 2, 2])
+        np.testing.assert_array_equal(events[:, -1], [50, 50, 950, 950])
         self.assertIn('"spillover matrix found": True', summary)
         self.assertIn('two.fcs', output)
         comparison_dir = os.path.join(self.temp.name, 'data_handling')
@@ -201,7 +201,7 @@ class TrainingSpilloverTests(unittest.TestCase):
         names = [data.text[f'p{i}n'] for i in range(1, data.channel_count + 1)]
         events = np.array(data.events).reshape(data.event_count, data.channel_count)
         np.testing.assert_array_equal(events[:, names.index('event_nr')], [8, 8])
-        np.testing.assert_array_equal(events[:, names.index('pop_old')], [0, 1000])
+        np.testing.assert_array_equal(events[:, names.index('pop_old')], [50, 950])
         self.assertIn('"events without population assignment": 0', summary)
         self.assertEqual(data.text['spillover'], '2,A,B,1.0,0.5,0.0,1.0')
 

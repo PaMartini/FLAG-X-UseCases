@@ -386,9 +386,9 @@ if calcFlowSOM_meta:
 # --- t-SNE (optional)
 if calcTSNE:
     print ('computing t-SNE...')
-    tsne_model = TSNE(n_components=2, n_jobs=-1, verbose=True)
+    tsne_model = TSNE(n_components=2, n_jobs=-1, exaggeration=1.2, verbose=True)
     x_tsne = tsne_model.fit(x_train)
-    # pickle.dump(x_tsne, open(os.path.join(save_path, 'tsne_embedding.pkl'), 'wb'))
+    # pickle.dump(x_tsne, open(os.path.join(save_path, 'tsne_embedding.pkl'), 'wb')) # if re-mapping is planned
 time_d = datetime.now()
 timeSNE = time_d - time_c
 
@@ -458,6 +458,7 @@ export_channels = list(export_all_channels) + add_columns_names
 # Add sample_id column for tracking (event_nr is already in the input files)
 x_export_df = pd.DataFrame(x_export, columns=export_channels)
 x_export_df['sample_id'] = np.repeat(np.arange(1, len(num_events) + 1), num_events)
+scale_columns.append('sample_id')
 
 if map_populations:
     event_keys = pd.MultiIndex.from_arrays(
@@ -475,11 +476,11 @@ if map_populations:
 # Scale columns if needed
 for scale_col in scale_columns:
     if scale_col in x_export_df.columns:
-        # Scale to val_range
+        # Scale to 5%-95% of the upper value range
         x_export_df[scale_col] = np.interp(
             x_export_df[scale_col],
             (x_export_df[scale_col].min(), x_export_df[scale_col].max()),
-            val_range
+            (val_range[1] * 0.05, val_range[1] * 0.95)
         )
 
 if map_populations:

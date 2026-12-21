@@ -17,7 +17,7 @@ FLAG-X is used for the automatic classification of cell populations in flow cyto
 
 **divide_h5ad** extracts configured categories from a single H5AD file. An optional `Mapping*.csv` beside the input adds an `obs['machine']` column matched by `sample_id`.
 
-**export_from_h5ad** randomly selects up to `max_samples_per_category` samples for each configured category from the single H5AD file in `input_path`. Set `output_path`, `categories` and the limit in the script. Category matching uses exact names or, if there is no exact match, an unambiguous case-insensitive match. It writes one German-formatted CSV per sample and a selection summary; the integer `category` column uses the numbering in the `check_input` report. Each selected sample must have exactly one non-missing category and modality. Existing CSV files are not overwritten.
+**export_from_h5ad** randomly selects up to `max_samples_category_machine` samples for each configured category and machine from the single H5AD file in `input_path`. 
 
 **csv_format** Assigns the same channel names to all files. If necessary, deletes individual channels that are not present in all files.
 

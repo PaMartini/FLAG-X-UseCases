@@ -26,14 +26,14 @@ SOM_dim:
   - 15
 SOM_epochs: 100
 val_range: [0, 256] # 262144 for BD, 1048576 for Coulter Navios, 256 for Sysmex
-add_noise: false # set to True to add noise to the data during preprocessing
-noise_std: 0.01 # standard deviation of the Gaussian noise added during preprocessing
+add_noise: true # set to True to add noise to the data during preprocessing
+noise_std: 0.02 # standard deviation of the Gaussian noise added during preprocessing
 trafo_arcsinh: True # if False set cut offs for log trafo
-arcsinh_div: 30  # 30 recommended for Sysmex files
+arcsinh_div: 25  # 30 recommended for Sysmex files
 calcTSNE: True # Only relevant for unsupervised training. for inference, check compute_dim_red below
 calcPARC: False
-calcFlowSOM_meta: False # average-linkage metaclustering of SOM nodes into 20 groups (like FlowSOM)
-FlowSOM_meta_clusters: 20 # number of metaclustering groups
+calcFlowSOM_meta: True # average-linkage metaclustering of SOM nodes into 20 groups (like FlowSOM)
+FlowSOM_meta_clusters: 15 # number of metaclustering groups
 
 # -- the following only relevant for inference, irrelevant for training scripts --
 compute_dim_red: True # set to false for inference, if only tabular results are of interest
