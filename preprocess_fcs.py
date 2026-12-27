@@ -18,9 +18,10 @@ from import_lmd_stubb import add_pns_to_fcs30
 from spillover_module import remap_spillover_channels, serialize_spillover
 
 
-# Select the configuration YAML file for this workflow.
+# !!!Select the configuration YAML file for this workflow.!!!
+
 # files to process is routinely set to unsupervised training folder (see input_path line 65)
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Sysmex.yml')
 
 
 def load_sample(input_path, filename, output_path):

@@ -25,6 +25,8 @@ FLAG-X is used for the automatic classification of cell populations in flow cyto
 
 **preprocess_fcs** adds a 1-based `event_nr` before downsampling, applies spillover compensation when a matrix is present. Channel deletion and optional harmonization use the same config settings as training. Each input produces a `_compensated.fcs` output. Set `export_uncompensated_fcs: true` to additionally export `_uncomp_w_spill.fcs` with the original values and spillover matrix, when available. 'event_nr' may be useful downstream to list events in populations of interest.
 
+**csv_to_fcs** converts CSV files to FCS files without modifying event data. 
+
 **fcs_preselection** is a modification of fcs_inference described below. A simple training and inference loop applying gating with only few markers can be used to enrich cells of interest by differential downsampling in large fcs files.
 
 ### Training
