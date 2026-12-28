@@ -24,7 +24,7 @@ delete_channels: ['SOM_1', 'SOM_2', 'TSNE_1', 'TSNE_2', 'PARC_labels']
 csv_out_english: False
 export_uncompensated_fcs: false
 size_per_sample: 20000 # maximum events per file(s), not per single samples of already concatenated files
-val_range: [0, 1048576] # 262144 for BD, 1048576 for Coulter Navios
+val_range: [0, 1048575] # 262144 for BD, 1048575 for Coulter Navios
 
 # -- settings for training and inference --
 trainchannels: ['FS INT', 'SS INT', '16-FITC', '56-PE', '3-ECD', '4-PC7', '19-APC', '14-APC700', '8-PB', '45-CO']

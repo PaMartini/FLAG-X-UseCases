@@ -26,18 +26,19 @@ from collections import Counter
 import csv
   
 ###      define YAML file to parse arguments     ###
-with open("config_Imstat.yml", "r") as f:
+with open("config_Sysmex.yml", "r") as f:
     config = yaml.safe_load(f)
 INPUT_DIR = config["path_concat"]
 OUT = config["save_path_concat"]
 CSV_out_english = config["csv_out_english"]
 delete_channels = config["delete_channels"]
-calc_heatmap = config["calc_heatmap"]
-heatmap_channels = config["trainchannels"]
-heatmap_channel_seq = config.get("heatmap_channel_seq", heatmap_channels)
-channel_name_to_cutoff = config["channel_name_to_cutoff"]
+calc_heatmap = config["calc_heatmap"] 
+if calc_heatmap == True:
+    heatmap_channels = config["trainchannels"]
+    heatmap_channel_seq = config.get("heatmap_channel_seq", heatmap_channels)
+    channel_name_to_cutoff = config["channel_name_to_cutoff"]
 
-### Import CSV-s
+### Import CSVs
 
 path_list = glob(os.path.join(INPUT_DIR, '*.[cC][sS][vV]'))
 print("")

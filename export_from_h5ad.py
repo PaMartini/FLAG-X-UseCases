@@ -3,9 +3,9 @@ from the single H5AD file in `input_path`. Set `output_path`, `categories`, `mac
 Set `machines` to a list of exact machine values, or `None` for all observed machines. 
 Category matching uses exact names or, if there is no exact match, an unambiguous case-insensitive match. 
 Candidate samples must have one non-missing machine across all their observations. 
-The script writes one German-formatted CSV per sample, a separate CSV listing the exports, and a selection summary; 
+The script writes one German-formatted CSV or FCS per sample, a separate CSV listing the exports, and a selection summary;
 the integer `category` and `machine` columns use the numbering in the `check_input` report. 
-Existing sample CSV files are not overwritten.."""
+Existing sample files are not overwritten."""
 
 import os
 import random
@@ -18,14 +18,16 @@ from scipy import sparse
 
 from check_input import sample_counts_by_category, sample_counts_by_column
 
-input_path = './data/training'
+input_path = './data/preselect'
 output_path = './results/preselection'
-categories = ['AML-PB', 'CLL-PB']
+fcs_output = True
+fcs_val_range = [0, 255]  # FCS display range; adjust for the instrument.
+categories = ['AML-PB', 'CLL-PB', 'INFEKT LI-PB', 'Bacterial', 'MPN-PB']
 """ all blood ['ALL-PB', 'AML-PB', 'Bacterial', 'CLL-PB', 'CMML-PB', 'CR-PB', 'INFEKT LI-PB',
  'KEIN BEFALL-PB', 'LI VERSCH REAKTIV-PB', 'LYMPHO REAKTIV-PB', 'MDS-PB', 'MPN-PB', 'NHL-PB', 
 'NORMAL-PB', 'Viral', 'post-reactive']"""
 machines = ['Xn11297', 'Xn14198']  # None selects all observed machines; otherwise list their exact values.
-max_samples_category_machine = 10
+max_samples_category_machine = 12
 
 def filename_part(value, field):
     text = str(value)
@@ -35,9 +37,16 @@ def filename_part(value, field):
     return text
 
 
-def export_samples(input_dir, output_dir, selected_categories, max_samples, rng=None, selected_machines=None):
+def export_samples(input_dir, output_dir, selected_categories, max_samples, rng=None,
+                   selected_machines=None, fcs_output=False, val_range=None):
     if not isinstance(max_samples, int) or isinstance(max_samples, bool) or max_samples < 0:
         raise ValueError('max_samples must be a non-negative integer')
+    if not isinstance(fcs_output, bool):
+        raise ValueError('fcs_output must be true or false')
+    if fcs_output:
+        if val_range is None or len(val_range) != 2 or val_range[1] <= 0:
+            raise ValueError('val_range must contain a positive upper bound for FCS output')
+        from csv_to_fcs import write_fcs
     if len(set(selected_categories)) != len(selected_categories):
         raise ValueError('Selected categories must not contain duplicates')
     if selected_machines is not None:
@@ -114,10 +123,11 @@ def export_samples(input_dir, output_dir, selected_categories, max_samples, rng=
                     if sample_obs['modality'].isna().any() or sample_obs['modality'].nunique() != 1:
                         raise ValueError(f'Sample {sample_id!r} has missing or multiple modalities')
                     modality = sample_obs['modality'].iloc[0]
+                    extension = '.fcs' if fcs_output else '.csv'
                     filename = (
                         f"{filename_part(modality, 'modality')}-sample_"
                         f"{filename_part(sample_id, 'sample_id')}_"
-                        f"{filename_part(category, 'category')}.csv"
+                        f"{filename_part(category, 'category')}{extension}"
                     )
                     selected.append((sample_id, category, filename, np.flatnonzero(sample_mask)))
 
@@ -157,8 +167,12 @@ def export_samples(input_dir, output_dir, selected_categories, max_samples, rng=
                 sample_machines = obs['machine'].iloc[rows]
                 data['machine'] = pd.array(sample_machines.map(machine_numbers), dtype='Int64')
                 machines = ', '.join(map(str, sample_machines.unique()))
-                with open(os.path.join(output_dir, filename), 'x', encoding='utf-8', newline='') as csv_file:
-                    data.to_csv(csv_file, sep=';', decimal=',', index=False)
+                if fcs_output:
+                    with open(os.path.join(output_dir, filename), 'xb') as fcs_file:
+                        write_fcs(fcs_file, data.to_numpy(dtype=np.float64), list(data.columns), val_range)
+                else:
+                    with open(os.path.join(output_dir, filename), 'x', encoding='utf-8', newline='') as csv_file:
+                        data.to_csv(csv_file, sep=';', decimal=',', index=False)
                 exported_rows.append((sample_id, category, machines, filename, len(data)))
         pd.DataFrame(
             exported_rows,
@@ -172,7 +186,8 @@ def export_samples(input_dir, output_dir, selected_categories, max_samples, rng=
 
 def main():
     summary_path = export_samples(
-        input_path, output_path, categories, max_samples_category_machine, selected_machines=machines
+        input_path, output_path, categories, max_samples_category_machine, selected_machines=machines,
+        fcs_output=fcs_output, val_range=fcs_val_range
     )
     print(f'Export summary saved to {summary_path}')
 

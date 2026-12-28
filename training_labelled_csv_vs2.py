@@ -29,7 +29,7 @@ from check_input import csv_format
 
 # --- Define path to YAML!
 # --- selected Parameters for the workflow are drawn from YAML files -------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Sysmex.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 training_data_path = config.get('path_sup_training')  # Path to the directory where the training data is stored
@@ -41,11 +41,14 @@ SOM_epochs = config.get('SOM_epochs')  # Number of epochs for SOM training. defa
 val_range_list = config.get('val_range') # range of FCS channels
 val_range = tuple(val_range_list)  
 trafo_arcsinh = config.get('trafo_arcsinh')
-arcsinh_div = config.get('arcsinh_div')
-channel_name_to_cutoff = config.get('channel_name_to_cutoff') # if log trafo is used
+if trafo_arcsinh:
+    arcsinh_div = config.get('arcsinh_div')
+if trafo_arcsinh == False:
+    channel_name_to_cutoff = config.get('channel_name_to_cutoff') # if log trafo is used
 multiply_FSSS = config.get('multiply_FSSS') # if FS INT and SS INT should be scaled up
-upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
-upscale_val = dict(upscale_val_list)
+if multiply_FSSS:
+    upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
+    upscale_val = dict(upscale_val_list)
 calcTSNE = config.get('calcTSNE') 
 
 # --- Define path where results are saved to
@@ -284,7 +287,8 @@ with open(os.path.join(save_path, f'csv_supervised_training_{date_time_str}.txt'
     f.write(f'"training channels": {trainchannels}\n')
     f.write(f'"number of populations for training": {int(np.max(y_train))}\n')
     f.write(f'"trafo_arcsinh": {trafo_arcsinh} "arcsinh cofactor": {arcsinh_div}\n')
-    f.write(f'"channel cutoff for log trafo": {channel_name_to_cutoff}\n')
+    if trafo_arcsinh == False:
+        f.write(f'"channel cutoff for log trafo": {channel_name_to_cutoff}\n')
     f.write(f'"upscale_FSSS": {multiply_FSSS}\n')
     if multiply_FSSS:
         f.write(f'"upscale_val": {upscale_val}\n')

@@ -20,6 +20,15 @@ from check_input import csv_format
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Sysmex.yml')
 # predefined paths: CSV files in `path_unsup_training` to FCS files in `save_path_unsup_training`
 
+
+def write_fcs(output, events, channel_names, val_range):
+    metadata = {
+        f'P{index}R': str(val_range[1])
+        for index in range(1, len(channel_names) + 1)
+    }
+    flowio.create_fcs(output, events.ravel().tolist(), channel_names, channel_names, metadata)
+
+
 def convert_csv(input_path, output_path, val_range):
     started = datetime.now()
     if len(val_range) != 2 or val_range[1] <= 0:
@@ -50,15 +59,9 @@ def convert_csv(input_path, output_path, val_range):
         except (TypeError, ValueError) as error:
             raise ValueError(f'{filename}: CSV event values must be numeric') from error
 
-        metadata = {
-            f'P{index}R': str(val_range[1])
-            for index in range(1, len(channel_names) + 1)
-        }
         output_file = os.path.join(output_path, os.path.splitext(filename)[0] + '.fcs')
         with open(output_file, 'wb') as output:
-            flowio.create_fcs(
-                output, events.ravel().tolist(), channel_names, channel_names, metadata
-            )
+            write_fcs(output, events, channel_names, val_range)
         converted.append((filename, os.path.basename(output_file), len(events), len(channel_names)))
 
     summary_path = os.path.join(

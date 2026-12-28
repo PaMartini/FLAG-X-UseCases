@@ -10,7 +10,7 @@ import numpy as np
 from flowio.exceptions import FCSParsingError
 
 
-def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm"):
+def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm", file_names=None):
     """Normalize each input file and append a globally scaled cluster channel.
 
     Cluster IDs are sorted and mapped evenly to 2 through 250 across the
@@ -35,7 +35,9 @@ def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm"):
     os.makedirs(output_directory, exist_ok=True)
     print(f"CytoNorm cluster mapping: {mapping_text}")
 
-    for file_name in handler.metadata.all_file_names:
+    if file_names is None:
+        file_names = handler.metadata.all_file_names
+    for file_name in file_names:
         input_path = os.path.join(handler._input_dir, file_name)
         output_path = os.path.join(output_directory, f"{prefix}_{file_name}")
         try:

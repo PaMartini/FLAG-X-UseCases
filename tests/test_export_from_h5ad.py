@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from io import StringIO
 
+import flowio
 import numpy as np
 import pandas as pd
 from anndata import AnnData
@@ -93,6 +94,69 @@ class ExportH5adTests(unittest.TestCase):
             self.make_input(input_dir, np.array([[1.5, 2]]), obs)
             with self.assertRaisesRegex(ValueError, 'Missing required obs columns: machine'):
                 export_from_h5ad.export_samples(input_dir, output_dir, ['normal-pb'], 10)
+
+    def test_fcs_output_preserves_channels_values_and_export_list(self):
+        for use_sparse in (False, True):
+            with self.subTest(sparse=use_sparse), tempfile.TemporaryDirectory() as directory:
+                input_dir = os.path.join(directory, 'input')
+                output_dir = os.path.join(directory, 'output')
+                obs = pd.DataFrame({
+                    'sample_id': ['s1', 's1'],
+                    'category': ['A', 'A'],
+                    'modality': ['WDF', 'WDF'],
+                    'machine': ['M1', 'M1'],
+                }, index=['c1', 'c2'])
+                matrix = np.array([[1.5, -2.25], [3.5, 4.25]])
+                self.make_input(input_dir, sparse.csr_matrix(matrix) if use_sparse else matrix, obs)
+
+                export_from_h5ad.export_samples(
+                    input_dir, output_dir, ['A'], 1, selected_machines=['M1'],
+                    fcs_output=True, val_range=[0, 1000],
+                )
+
+                filename = 'WDF-sample_s1_A.fcs'
+                fcs = flowio.FlowData(os.path.join(output_dir, filename))
+                self.assertEqual(
+                    [fcs.text[f'p{i}n'] for i in range(1, fcs.channel_count + 1)],
+                    ['A', 'B', 'category', 'machine'],
+                )
+                self.assertEqual([fcs.text[f'p{i}r'] for i in range(1, 5)], ['1000'] * 4)
+                np.testing.assert_array_equal(
+                    np.asarray(fcs.events).reshape(fcs.event_count, fcs.channel_count),
+                    [[1.5, -2.25, 1, 1], [3.5, 4.25, 1, 1]],
+                )
+                self.assertFalse(os.path.exists(os.path.join(output_dir, 'WDF-sample_s1_A.csv')))
+                export_lists = [name for name in os.listdir(output_dir) if name.startswith('exported_files_')]
+                self.assertEqual(len(export_lists), 1)
+                exported = pd.read_csv(os.path.join(output_dir, export_lists[0]), sep=';', decimal=',')
+                self.assertEqual(exported.iloc[0]['file'], filename)
+                self.assertEqual(exported.iloc[0]['observations'], 2)
+
+    def test_existing_fcs_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_dir = os.path.join(directory, 'input')
+            output_dir = os.path.join(directory, 'output')
+            obs = pd.DataFrame({
+                'sample_id': ['s1'], 'category': ['A'], 'modality': ['WDF'], 'machine': ['M1'],
+            }, index=['c1'])
+            self.make_input(input_dir, np.zeros((1, 2)), obs)
+            os.mkdir(output_dir)
+            path = os.path.join(output_dir, 'WDF-sample_s1_A.fcs')
+            with open(path, 'wb') as f:
+                f.write(b'existing')
+            with self.assertRaises(FileExistsError):
+                export_from_h5ad.export_samples(
+                    input_dir, output_dir, ['A'], 1, fcs_output=True, val_range=[0, 256]
+                )
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), b'existing')
+
+    def test_fcs_output_requires_valid_range(self):
+        for value in (None, [], [0, 0]):
+            with self.subTest(val_range=value), self.assertRaisesRegex(ValueError, 'val_range'):
+                export_from_h5ad.export_samples(
+                    'unused', 'unused', ['A'], 1, fcs_output=True, val_range=value
+                )
 
     def test_machine_channel_collision_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

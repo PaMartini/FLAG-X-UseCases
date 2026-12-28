@@ -101,6 +101,16 @@ class CytoNormFcsExportTests(unittest.TestCase):
         _, events = self.read_fcs("a.fcs")
         np.testing.assert_array_equal(events[:, -1], [2, 2])
 
+    def test_exports_only_requested_original_files(self):
+        self.write_fcs("a.fcs", [[1, 21]])
+        self.write_fcs("ref.fcs", [[1, 21]])
+        cn = FakeCytoNorm(self.input_dir, ["ref.fcs", "a.fcs"], [0])
+
+        normalize_fcs_with_clusters(cn, self.output_dir, file_names=["a.fcs"])
+
+        self.assertTrue(os.path.isfile(os.path.join(self.output_dir, "Norm_a.fcs")))
+        self.assertFalse(os.path.exists(os.path.join(self.output_dir, "Norm_ref.fcs")))
+
     def test_rejects_existing_cluster_channel_without_overwriting(self):
         self.write_fcs("a.fcs", [[1, 21]], channels=("A", "CytoNorm_Cluster"))
         cn = FakeCytoNorm(self.input_dir, ["a.fcs"], [0])

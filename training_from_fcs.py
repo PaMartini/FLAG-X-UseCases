@@ -386,7 +386,7 @@ if calcFlowSOM_meta:
 # --- t-SNE (optional)
 if calcTSNE:
     print ('computing t-SNE...')
-    tsne_model = TSNE(n_components=2, n_jobs=-1, exaggeration=1.2, n_iter=700, verbose=True)
+    tsne_model = TSNE(n_components=2, n_jobs=-1, exaggeration=1.2, perplexity=30, verbose=True)
     x_tsne = tsne_model.fit(x_train)
     # pickle.dump(x_tsne, open(os.path.join(save_path, 'tsne_embedding.pkl'), 'wb')) # if re-mapping is planned
 time_d = datetime.now()
