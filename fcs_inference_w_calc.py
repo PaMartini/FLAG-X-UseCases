@@ -38,7 +38,7 @@ from openTSNE import TSNE
 import anndata as ad
 
 # --- selected Parameters from YAML files, select and configure suitable file, parameters identical to training!-------
-config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Imstat.yml')
+config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config_Sysmex.yml')
 with open(config_path, 'r', encoding='utf-8') as f:
     config = yaml.safe_load(f) or {}
 inference_data_path = config.get('path_inference')
@@ -102,6 +102,7 @@ spillover_export_batches = []
 
 
 def load_model_by_prefix(model_class, prefix, model_dir):
+    """Load the alphabetically first model file matching the requested prefix."""
     matching_files = sorted(
         fn for fn in os.listdir(model_dir)
         if fn.lower().endswith('.pkl') and fn.lower().startswith(prefix.lower())
@@ -125,6 +126,7 @@ calc_results_batches = []
 
 
 def write_calc_results(batches, outfile):
+    """Combine batch statistics and write population counts and medians."""
     # Batches may contain different populations; align to the union so every sample has every population (count 0, median NaN)
     if not batches:
         return
@@ -146,6 +148,7 @@ def write_calc_results(batches, outfile):
     count_cols = sorted(count_cols, key=lambda c: int(c.split('_')[1]))
     # median columns keep their per-channel, per-population order
     def median_key(c):
+        """Sort median columns by channel and then population."""
         parts = c[len('mlp_'):].split('_', 1)
         return (parts[1], int(parts[0]))
     median_cols = sorted(median_cols, key=median_key)
@@ -153,6 +156,7 @@ def write_calc_results(batches, outfile):
 
 
 def add_spillover_to_fcs(path, spill):
+    """Add spillover metadata while preserving channel ranges and file permissions."""
     data = flowio.FlowData(path)
     metadata = {f'P{i}R': str(value) for i, value in enumerate(data.pnr_values, 1)}
     metadata['spillover'] = serialize_spillover(spill)
@@ -168,12 +172,14 @@ def add_spillover_to_fcs(path, spill):
 
 
 def process_batch(fdm, batch_number):
+    """Compensate, predict, summarize and export the samples in one batch."""
     global spillover_matrix_for_export
     batch_file_list = [adata.uns['filename'] for adata in fdm.anndata_list_]
     print(f'\n{"="*70}')
     print(f'BATCH {batch_number}: Processing {len(batch_file_list)} file(s)')
     print(f'{"="*70}\n')
 
+    # Match the compensation setting used for training.
     if not train_uncomp:
         print('applying spillover compensation...')
         try:
@@ -185,12 +191,14 @@ def process_batch(fdm, batch_number):
     else:
         print('skipping spillover compensation (train_uncomp = True)')
 
+    # Record original names before deleting or harmonizing channels.
     original_channels_by_file.update({
         adata.uns['filename']: list(adata.var_names) for adata in fdm.anndata_list_
     })
     fdm.anndata_list_ = prepare_channels(
         fdm.anndata_list_, delete_channels, harmonize_channels, all_channels
     )
+    # Prepare the first file's spillover matrix if exporting uncompensated data.
     if batch_number == 1 and train_uncomp and first_spill is not None and np.any(first_spill.to_numpy() != 0):
         original_names = original_channels_by_file[first_spill_filename]
         retained_names = [name for name in original_names if name not in (delete_channels or [])]
@@ -203,6 +211,7 @@ def process_batch(fdm, batch_number):
         else:
             print('Warning: no spillover matrix channels match export channels; skipping spillover export')
 
+    # Transform for prediction and retain pre-transformation values for export.
     if trafo_arcsinh:
         preprocessing_kwargs = {'cofactor': arcsinh_div}
         fdm.sample_wise_preprocessing(flavour='arcsinh', save_raw_to_layer='no_trafo', **preprocessing_kwargs)
@@ -221,12 +230,14 @@ def process_batch(fdm, batch_number):
         if 'SS INT' in adata.var_names:
             adata.X[:, adata.var_names.get_loc('SS INT')] = (adata[:, 'SS INT'].X.ravel() - upscale_val['SSsub']) * upscale_val['SSmult']
 
+    # Concatenate training channels while retaining offsets for each sample.
     channels = trainchannels
     data_matrices = [adata[:, channels].X for adata in fdm.anndata_list_]
     num_events = [x.shape[0] for x in data_matrices]
     starting_indices = np.cumsum([0, ] + num_events)
     x_test = np.concatenate(data_matrices, axis=0)
 
+    # Assemble untransformed values and sample identifiers for statistics.
     var_names = list(fdm.anndata_list_[0].var_names)
     no_trafo_matrices = [adata.layers['no_trafo'] for adata in fdm.anndata_list_]
     no_trafo_concat = np.concatenate(no_trafo_matrices, axis=0)
@@ -239,6 +250,7 @@ def process_batch(fdm, batch_number):
     df_calc['sample'] = sample_labels
     df_calc['batch_number'] = batch_number
 
+    # Predict both classifiers and split labels back into sample-wise arrays.
     print('make predictions for test data...')
     y_pred_som = som_clf.predict(x_test)
     y_pred_mlp = mlp_clf.predict(x_test)
@@ -250,6 +262,7 @@ def process_batch(fdm, batch_number):
     add_columns = [y_pred_som, y_pred_mlp]
     add_columns_names = ['pred_som', 'pred_mlp']
 
+    # Count MLP populations and calculate requested channel medians per sample.
     try:
         df_calc['y_pred_mlp'] = y_pred_mlp_full
         print('updated df_calc with y_pred_mlp internally')
@@ -306,6 +319,7 @@ def process_batch(fdm, batch_number):
     except Exception as e:
         print(f'could not create batch {batch_number} pop_calc_results: {e}')
 
+    # Add optional SOM and t-SNE coordinates to the exported batch.
     if compute_SOM:
         print('compute SOM...')
         _, x_som, _, _ = som_clf.transform(x_test)
@@ -327,6 +341,7 @@ def process_batch(fdm, batch_number):
         add_columns += [x_tsnes_1, x_tsnes_2]
         add_columns_names += ['TSNE_1', 'TSNE_2']
 
+    # Export pre-transformation data with scaled prediction and display columns.
     export_filename = f'inference_data_batch{batch_number}_{date_time_str}.fcs'
     export_to_fcs(
         data_list=fdm.anndata_list_,
@@ -339,6 +354,7 @@ def process_batch(fdm, batch_number):
         save_path=save_path,
         save_filenames=export_filename
     )
+    # Attach the retained reference spillover matrix to uncompensated output (if exporting uncompensated data).
     if spillover_matrix_for_export is not None:
         export_names = [name for name in spillover_matrix_for_export.columns
                         if name in fdm.anndata_list_[0].var_names]
@@ -382,6 +398,7 @@ for fn in inference_files:
     original_rows_by_file[fn] = sum(adata.n_obs for adata in file_fdm.anndata_list_)
     if not file_fdm.anndata_list_:
         continue
+    # Compare each sample's spillover matrix against the first sample.
     for adata in file_fdm.anndata_list_:
         filename = adata.uns['filename']
         spill = adata.uns.get('meta', {}).get('spill')
@@ -415,6 +432,7 @@ if batch_fdm is not None:
     batch_number += 1
     process_batch(batch_fdm, batch_number)
 
+# Report spillover differences and write the combined statistics.
 if different_spillovers:
     comparison_path = os.path.join(save_path, f'spillover_matrix_comparison_{date_time_str}.csv')
     write_spillover_comparison(
@@ -432,6 +450,7 @@ print(f'{"="*70}\n')
 
 timetotal = datetime.now()-timestart
 
+# Record input sizes, settings, exported metadata and execution time.
 with open(os.path.join(save_path, f'fcs_inference_{date_time_str}.txt'), 'a') as f:
     f.write(f'"inference_files and size" {date_time_str}: \n')
     for items in inference_files:

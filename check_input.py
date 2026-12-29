@@ -14,7 +14,7 @@ from datetime import datetime
 import pandas as pd
 
 # !! define input and output paths for checking files !!
-input_path = './data/training'
+input_path = './data/testing'
 output_path = './results'
 
 def csv_format(path):

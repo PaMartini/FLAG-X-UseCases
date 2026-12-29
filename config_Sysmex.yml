@@ -17,6 +17,7 @@ save_path_inference: './results/inference'
 # -- settings for preprocessing --
 import_format_priority: ['fcs', 'lmd', 'csv'] # order: most to least preferred
 harmonize_channels: false
+all_channels: ['SSC', 'SFL', 'FSC', 'FSCW', 'category', 'machine']
 calc_heatmap: false
 csv_out_english: False
 delete_channels: []
@@ -28,11 +29,12 @@ trainchannels: ['SSC', 'SFL', 'FSC', 'FSCW']
 # WDF, WPC: ['Side Scatter Signal', 'Side Fluorescence Signal', 'Forward Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WNR: ['Side Fluorescence Signal', 'Forward Scatter Signal', 'Side Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WDF short names: ['SSC', 'SFL', 'FSC', 'FSCW']
-size_per_sample: 50000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
+size_per_sample: 2000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
 SOM_dim:
   - 10
   - 10
 SOM_epochs: 100
+train_uncomp: false
 val_range: [0, 255] # 262143 for BD, 1048575 for Coulter Navios, 255 for Sysmex
 add_noise: true # set to True to add noise to the data during preprocessing
 noise_std: 0.05 # standard deviation of the Gaussian noise added during preprocessing

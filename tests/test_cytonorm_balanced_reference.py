@@ -6,7 +6,7 @@ import flowio
 import numpy as np
 import pandas as pd
 
-from cytonorm_balanced_reference import create_balanced_references
+from cytonorm_balanced_reference_module import create_balanced_references
 
 
 class BalancedReferenceTests(unittest.TestCase):

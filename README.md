@@ -56,3 +56,9 @@ Export data from cell populations of interest population-wise (one population pe
 Inference applies the same `delete_channels` and optional positional `harmonize_channels` settings as `training_from_fcs`, after optional compensation and before preprocessing.
 
 Inference randomly downsamples each input file to a maximum `size_per_sample` events before batching, compensation and prediction. Population counts, medians, and exported FCS data describe the retained events, not the full input files. Files smaller than the limit are kept in full. Inference of larger numbers of files ist performed in batches. The file that takes a batch over `max_rows_per_batch` remains in that batch and the next file in the list is processed in a new batch. 
+
+**fcs_simple_inference** loads the first `mlp_classifier*.pkl` in `path_models` and processes each FCS, LMD or English/German CSV in `path_inference` separately, without downsampling. Each `mapped_<input name>.fcs` contains all original channels (compensated when applicable) and an unscaled `population` channel.
+
+### CytoNorm
+
+**cytonorm_app** runs the workflow from `Cytonorm_test.ipynb`: it creates balanced batch references, trains and applies CytoNorm using the predefined `population` channel, exports normalized FCS files, and saves spline plots. Run it with `conda run -n flowsom-test python cytonorm_app.py`. Input metadata is read from `data/preselect/metadata_sysmex20.csv`; normalized files and plots are written under `results/preselection/`.

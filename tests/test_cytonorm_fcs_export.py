@@ -7,7 +7,7 @@ import flowio
 import numpy as np
 import pandas as pd
 
-from cytonorm_fcs_export import normalize_fcs_with_clusters
+from cytonorm_fcs_export_module import normalize_fcs_with_clusters
 
 
 class FakeMetadata:

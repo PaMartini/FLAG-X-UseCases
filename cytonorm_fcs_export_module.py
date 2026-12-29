@@ -9,9 +9,15 @@ import flowio
 import numpy as np
 from flowio.exceptions import FCSParsingError
 
+from cytonorm_predefined_clusters_module import FileClusterLabels, read_cluster_labels
 
-def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm", file_names=None):
+
+def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm", file_names=None,
+                                cluster_column=None):
     """Normalize each input file and append a globally scaled cluster channel.
+
+    With cluster_column, each event's cluster is read from that FCS channel
+    instead of being assigned by the model's clusterer.
 
     Cluster IDs are sorted and mapped evenly to 2 through 250 across the
     complete model, not independently per file. A single cluster maps to 2.
@@ -54,7 +60,19 @@ def normalize_fcs_with_clusters(cn, output_directory, prefix="Norm", file_names=
         original_events = np.asarray(fcs.events).reshape(-1, fcs.channel_count)
         data = handler.get_dataframe(file_name)
         batch = handler.metadata.get_batch(file_name)
-        normalized = cn._normalize_file(data, batch)
+        if cluster_column is None:
+            normalized = cn._normalize_file(data, batch)
+        else:
+            labels = read_cluster_labels(input_path, cluster_column)
+            unknown = set(labels.tolist()) - cluster_map.keys()
+            if unknown:
+                raise ValueError(f"{file_name}: unknown cluster labels: {sorted(unknown)}")
+            clusterer = cn._clustering
+            cn._clustering = FileClusterLabels(labels)
+            try:
+                normalized = cn._normalize_file(data, batch)
+            finally:
+                cn._clustering = clusterer
         if len(normalized) != len(original_events):
             raise ValueError(f"{file_name}: event count changed during normalization")
         if not np.array_equal(
