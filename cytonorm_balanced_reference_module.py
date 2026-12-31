@@ -3,6 +3,7 @@
 import os
 import tempfile
 from numbers import Integral
+from urllib.parse import quote
 
 import flowio
 import numpy as np
@@ -14,6 +15,7 @@ def create_balanced_references(input_directory, metadata, random_seed=187, event
 
     Each sample contributes up to events_per_sample events without replacement;
     smaller samples contribute all their events. Original files are unchanged.
+    Reference filenames use the metadata batch label, URL-escaped when needed.
     """
     if isinstance(events_per_sample, bool) or not isinstance(events_per_sample, Integral):
         raise ValueError("events_per_sample must be a positive integer")
@@ -59,10 +61,14 @@ def create_balanced_references(input_directory, metadata, random_seed=187, event
             samples.append((file_name, fcs.event_count))
         batches.append((batch, samples, channels, batch_signature))
 
+    batch_names = [quote(str(batch), safe="") for batch, _, _, _ in batches]
+    if len(set(batch_names)) != len(batch_names):
+        raise ValueError("Batch labels must have distinct string representations")
+
     reference_directory = tempfile.mkdtemp(prefix="cytonorm_balanced_refs_", dir=input_directory)
     rng = np.random.default_rng(random_seed)
     references = []
-    for index, (batch, samples, channels, signature) in enumerate(batches, start=1):
+    for (batch, samples, channels, signature), batch_name in zip(batches, batch_names):
         events = []
         smaller_samples = []
         for file_name, count in samples:
@@ -75,7 +81,7 @@ def create_balanced_references(input_directory, metadata, random_seed=187, event
             if count < events_per_sample:
                 smaller_samples.append((file_name, count))
 
-        reference_path = os.path.join(reference_directory, f"batch_{index}.fcs")
+        reference_path = os.path.join(reference_directory, f"batch_{batch_name}.fcs")
         labels, signature_metadata = signature
         fcs_metadata = {key: value for key, value in signature_metadata.items() if value is not None}
         with open(reference_path, "xb") as output:

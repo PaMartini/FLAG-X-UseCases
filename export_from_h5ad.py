@@ -22,12 +22,14 @@ input_path = './data/preselect'
 output_path = './results/preselection'
 fcs_output = True
 fcs_val_range = [0, 255]  # FCS display range; adjust for the instrument.
-categories = ['AML-PB', 'CLL-PB', 'INFEKT LI-PB', 'Bacterial', 'MPN-PB']
+categories = ['ALL-PB', 'AML-PB', 'Bacterial', 'CLL-PB', 'CMML-PB', 'CR-PB', 'INFEKT LI-PB',
+ 'KEIN BEFALL-PB', 'LI VERSCH REAKTIV-PB', 'LYMPHO REAKTIV-PB', 'MDS-PB', 'MPN-PB', 'NHL-PB', 
+'NORMAL-PB', 'Viral']
 """ all blood ['ALL-PB', 'AML-PB', 'Bacterial', 'CLL-PB', 'CMML-PB', 'CR-PB', 'INFEKT LI-PB',
  'KEIN BEFALL-PB', 'LI VERSCH REAKTIV-PB', 'LYMPHO REAKTIV-PB', 'MDS-PB', 'MPN-PB', 'NHL-PB', 
 'NORMAL-PB', 'Viral', 'post-reactive']"""
-machines = ['Xn11297', 'Xn14198']  # None selects all observed machines; otherwise list their exact values.
-max_samples_category_machine = 12
+machines = ['Xn11297', 'Xn11640', 'Xn14198']  # None selects all observed machines; otherwise list their exact values.
+max_samples_category_machine = 200
 
 def filename_part(value, field):
     text = str(value)

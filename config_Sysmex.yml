@@ -29,7 +29,7 @@ trainchannels: ['SSC', 'SFL', 'FSC', 'FSCW']
 # WDF, WPC: ['Side Scatter Signal', 'Side Fluorescence Signal', 'Forward Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WNR: ['Side Fluorescence Signal', 'Forward Scatter Signal', 'Side Scatter Signal', 'Forward Scatter Pulse Width Signal']
 # WDF short names: ['SSC', 'SFL', 'FSC', 'FSCW']
-size_per_sample: 2000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
+size_per_sample: 1000 # maximum size. refers to events/file(s), not /single samples of already concatenated files
 SOM_dim:
   - 10
   - 10
@@ -44,9 +44,10 @@ multiply_FSSS: false # upscaling for FS and SS
 calcTSNE: True # Only relevant for unsupervised training. for inference, check compute_dim_red below
 calcPARC: False
 calcFlowSOM_meta: True # average-linkage metaclustering of SOM nodes into 20 groups (like FlowSOM)
-FlowSOM_meta_clusters: 8 # number of metaclustering groups
+FlowSOM_meta_clusters: 10 # number of metaclustering groups
 
 # -- the following only relevant for inference, irrelevant for training scripts --
+max_rows_per_batch: 500000 # maximum number of lines to read in at once for inference. # 2 Mio is reasonable
 compute_dim_red: True # set to false for inference, if only tabular results are of interest
 calcchannels: ['Side Fluorescence Signal', 'Forward Scatter Signal', 'Side Scatter Signal', 'Forward Scatter Pulse Width Signal']
 calc_populations: [] # Optional list of MLP population labels for which to compute calcchannel medians.

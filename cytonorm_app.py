@@ -1,16 +1,21 @@
 """ equivalent to the workflow in `Cytonorm_test.ipynb`:
-creates balanced batch references, trains and applies CytoNorm using the predefined `population` channel, 
-exports normalized FCS files, and saves spline plots. 
-Input metadata is read from `data/preselect/metadata_sysmex20.csv`; 
-normalized files and plots are written under `results/preselection/`.
+creates balanced batch references, if no reference across batches exists, 
+trains and applies CytoNorm using either the predefined `population` channel, or FlowSOM metaclustering, 
+exports normalized FCS files, and saves spline plots and histograms of the reference batch normalization.
+Goal of normalization (SPLINE-GOAL) can be the batch median, batch mean, or a specific reference batch.
+Each training run also saves the splines as `results/apply_cytonorm/cytonorm_model_<date>.pkl`.
+For training, put the FCS files and one `metadata*.csv` (columns needed:
+`file_name; reference; batch`) in `data/apply_cytonorm`.
 
-Run it with `conda run -n flowsom-test python cytonorm_app.py` or set up flowsom-test-env
+To normalize further files of the same batches with these splines, put the FCS files,
+a `metadata*.csv` (columns `file_name; batch`, same batch labels as in training),
+and exactly one `cytonorm_model_*.pkl` saved model in the same input folder.
+Set `apply_prev_model = True`.
+Normalized files with the same name as existing output files are overwritten.
 
-Each training run also saves the splines as `results/preselection/cytonorm_model_<date>.pkl`.
-To normalize further files of the same batches with these splines, put them into `data/apply_cytonorm`
-together with a `metadata*.csv` (columns `file_name;batch`, same batch labels as in training),
-set `apply_prev_model = True` and run the script. This uses the newest saved model unless
-`prev_model_path` names another one. Results are written to `results/apply_cytonorm`."""
+Runs in flowsom-test-environment, not flagx environment!
+Run it with `conda run -n flowsom-test python cytonorm_app.py` or set up flowsom-test-env before run.
+"""
 
 print('loading packages and paths...')
 
@@ -21,6 +26,7 @@ import cytonormpy as cnp
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import seaborn as sns
 
 from cytonorm_balanced_reference_module import create_balanced_references
 from cytonorm_fcs_export_module import normalize_fcs_with_clusters
@@ -29,24 +35,22 @@ from cytonorm_predefined_clusters_module import use_predefined_clusters
 
 
 SCRIPT_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
-INPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "data", "preselect")
-OUTPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "results", "preselection")
-APPLY_INPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "data", "apply_cytonorm")
-APPLY_OUTPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "results", "apply_cytonorm")
+INPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "data", "apply_cytonorm") # metadata, FCS files and optionally a saved model
+OUTPUT_DIRECTORY = os.path.join(SCRIPT_DIRECTORY, "results", "apply_cytonorm")
 METADATA_FILENAME_PREFIX = "metadata"
 MODEL_FILENAME_PREFIX = "cytonorm_model_"
 
 apply_prev_model = False  # False = train from scratch, True = reuse a saved model.
-prev_model_path = None  # None = newest model in OUTPUT_DIRECTORY.
 
 EVENTS_PER_SAMPLE = 2000 # for creating balanced batch references
 RANDOM_SEED = 187
 CHANNELS = ["SSC", "SFL", "FSC", "FSCW"]
-CLUSTER_COLUMN = "population"  # Set to None to use FlowSOM metaclustering.
+CLUSTER_COLUMN = 'population'  # Set to None to use FlowSOM metaclustering.
 TRANSFORM_CHANNEL_INDICES = [0, 1, 2, 3]  # Zero-based positions in CHANNELS.
 ASINH_COFACTOR = 25
-N_CLUSTERS = 8 # only used if CLUSTER_COLUMN is None and FlowSOM clustering is performed
+N_CLUSTERS = 5 # only used if CLUSTER_COLUMN is None and FlowSOM clustering is performed
 QUANTILE_COUNT = 99
+SPLINE_GOAL = 3  # 'batch_median', 'batch_mean', or a specific batch as an int.
 OUTPUT_PREFIX = "Norm"
 MARKERS_FOR_CLUSTERING = ["SSC", "SFL", "FSC", "FSCW"]
 
@@ -74,7 +78,7 @@ def find_metadata_file(input_directory):
 
 def plot_spline_mappings(cn, output_directory, markers, run_date):
     """Save dated, transformed-scale spline figures, one per batch."""
-    plot_directory = os.path.join(output_directory, "spline_plots")
+    plot_directory = os.path.join(output_directory, "plots")
     os.makedirs(plot_directory, exist_ok=True)
     reference_data = cn._datahandler.get_ref_data_df()
     nrows = len(cn.clusters)
@@ -83,7 +87,8 @@ def plot_spline_mappings(cn, output_directory, markers, run_date):
     for batch in cn.batches:
         batch_data = reference_data.xs(batch, level="batch")
         fig, axes = plt.subplots(
-            nrows, ncols, figsize=(3 * ncols, 2.5 * nrows), squeeze=False
+            nrows, ncols, figsize=(3 * ncols, 2.5 * nrows), squeeze=False,
+            sharex="col",
         )
 
         for col, marker in enumerate(markers):
@@ -119,6 +124,87 @@ def plot_spline_mappings(cn, output_directory, markers, run_date):
         print(f"Saved {plot_path}")
 
 
+def plot_reference_histograms(cn, output_directory, goal, run_date):
+    """Compare pooled references before and after normalization with the goal."""
+    plot_directory = os.path.join(output_directory, "plots")
+    os.makedirs(plot_directory, exist_ok=True)
+    reference_data = cn._datahandler.get_ref_data_df()
+    batches = reference_data.index.get_level_values("batch")
+    clusters = reference_data.index.get_level_values("clusters")
+    plot_files = []
+
+    for batch in cn.batches:
+        nrows, ncols = len(cn.clusters), len(cn.channels)
+        fig, axes = plt.subplots(
+            nrows, ncols, figsize=(3 * ncols, 2.5 * nrows), squeeze=False,
+            sharex="col",
+        )
+        try:
+            for cluster_index, cluster in enumerate(cn.clusters):
+                batch_data = reference_data.loc[(batches == batch) & (clusters == cluster)]
+                if isinstance(goal, int):
+                    goal_data = reference_data.loc[(batches == goal) & (clusters == cluster)]
+
+                for channel_index, channel in enumerate(cn.channels):
+                    ax = axes[cluster_index, channel_index]
+                    original = batch_data[channel].to_numpy()
+                    transformed = cn.splinefuncs.get_spline(
+                        batch=batch, cluster=cluster, channel=channel
+                    ).transform(original) if original.size else original
+                    if isinstance(goal, int):
+                        reference = goal_data[channel].to_numpy()
+                        reference_label = f"Goal batch {goal}"
+                    else:
+                        reference = cn._goal_distrib.get_quantiles(
+                            channel_idx=channel_index, quantile_idx=None,
+                            cluster_idx=cluster_index, batch_idx=None,
+                        )
+                        if np.isnan(reference).all():
+                            reference = reference[:0]
+                        reference_label = f"Goal {goal} (quantiles)"
+
+                    distributions = [
+                        ("Original", original),
+                        (reference_label, reference),
+                        ("Transformed", transformed),
+                    ]
+                    nonempty = [values for _, values in distributions if values.size]
+                    if nonempty:
+                        values = np.concatenate(nonempty)
+                        if not np.isfinite(values).all():
+                            raise ValueError(
+                                f"Non-finite histogram values for batch {batch}, "
+                                f"cluster {cluster}, channel {channel}"
+                            )
+                        for label, values in distributions:
+                            if values.size > 1 and np.ptp(values) > 0:
+                                sns.kdeplot(x=values, ax=ax, label=f"{label} (n={values.size})")
+                            elif values.size:
+                                ax.axvline(values[0], label=f"{label} (n={values.size}, constant)")
+                            else:
+                                ax.plot([], [], label=f"{label} (no events)")
+                    else:
+                        ax.text(0.5, 0.5, "No events", ha="center", va="center", transform=ax.transAxes)
+                    ax.set_title(f"Cluster {cluster} - {channel}")
+                    ax.tick_params(axis="x", labelbottom=True)
+                    if cluster_index == nrows - 1:
+                        ax.set_xlabel("Value (model input scale)")
+                    if channel_index == 0:
+                        ax.set_ylabel("Density")
+                    if nonempty:
+                        ax.legend(fontsize="x-small")
+
+            fig.suptitle(f"Batch {batch} - {run_date}")
+            fig.tight_layout(rect=(0, 0, 1, 0.97))
+            path = os.path.join(plot_directory, f"histogram_batch_{batch}_{run_date}.png")
+            fig.savefig(path, dpi=200, bbox_inches="tight")
+            plot_files.append(path)
+        finally:
+            plt.close(fig)
+        print(f"Saved {path}")
+    return plot_files
+
+
 def parameter_lines(metadata_path):
     """Describe the training settings for the run summary and the saved model."""
     cluster_source = (
@@ -136,6 +222,7 @@ def parameter_lines(metadata_path):
         f"Transform: asinh, cofactor {ASINH_COFACTOR}, channel indices "
         f"{TRANSFORM_CHANNEL_INDICES}",
         f"Quantile count: {QUANTILE_COUNT}",
+        f"Spline goal: {SPLINE_GOAL}",
         f"Output prefix: {OUTPUT_PREFIX}",
         f"Cluster source: {cluster_source}",
     ]
@@ -158,6 +245,7 @@ def write_run_summary(
     reference_files,
     normalized_files,
     plot_files,
+    histogram_files,
 ):
     """Write run parameters and generated/input file lists to a text file."""
     summary_path = os.path.join(OUTPUT_DIRECTORY, f"cytonorm_summary_{run_date}.txt")
@@ -181,6 +269,9 @@ def write_run_summary(
         "",
         "Spline figures:",
         *(f"- {os.path.basename(file_name)}" for file_name in plot_files),
+        "",
+        "Reference histogram figures:",
+        *(f"- {os.path.basename(file_name)}" for file_name in histogram_files),
     ]
     write_lines(summary_path, lines)
 
@@ -191,21 +282,27 @@ def write_lines(summary_path, lines):
     print(f"Run summary saved to {summary_path}")
 
 
-def find_latest_model(directory):
-    """Return the most recently written model in directory."""
-    candidates = [
+def find_model_file(directory):
+    """Find the sole saved model in the apply input directory (if no new model is trained)."""
+    candidates = sorted(
         os.path.join(directory, filename)
-        for filename in (os.listdir(directory) if os.path.isdir(directory) else [])
+        for filename in os.listdir(directory)
         if filename.startswith(MODEL_FILENAME_PREFIX) and filename.endswith(".pkl")
-    ]
+        and os.path.isfile(os.path.join(directory, filename))
+    )
     if not candidates:
-        raise FileNotFoundError(f"No saved model in {directory}; run the training first")
-    return max(candidates, key=os.path.getmtime)
+        raise FileNotFoundError(
+            f"No {MODEL_FILENAME_PREFIX}*.pkl model found in {directory}"
+        )
+    if len(candidates) > 1:
+        raise ValueError(f"Expected one saved model in {directory}, found: {candidates}")
+    return candidates[0]
 
 
-def apply_model(model_path, input_directory, output_directory):
+def apply_model(input_directory, output_directory):
     """Normalize further files with the splines of a saved model; nothing is retrained."""
     run_date = datetime.now().strftime("%Y-%m-%d_%H-%M")
+    model_path = find_model_file(input_directory)
     bundle = load_cytonorm_model(model_path)
     print(f"Using model {model_path}")
     metadata_path = find_metadata_file(input_directory)
@@ -249,8 +346,8 @@ def apply_model(model_path, input_directory, output_directory):
 
 
 def train():
-    """Run reference creation, normalization, export, and reporting."""
-    # Include the time so repeated runs on the same day keep separate outputs.
+    """Run reference creation, normalization, export, and reporting.
+    Includes the time so repeated runs on the same day keep separate outputs."""
     run_date = datetime.now().strftime("%Y-%m-%d_%H-%M")
     metadata_path = find_metadata_file(INPUT_DIRECTORY)
     metadata = pd.read_csv(metadata_path, sep=";")
@@ -296,7 +393,7 @@ def train():
         )
 
     cn.calculate_quantiles(QUANTILE_COUNT)
-    cn.calculate_splines(goal = 'batch_mean') # can be 'batch_median', 'batch_mean' or a specific batch passed as an int
+    cn.calculate_splines(goal=SPLINE_GOAL)
     parameters = parameter_lines(metadata_path)
     os.makedirs(OUTPUT_DIRECTORY, exist_ok=True)
     model_path = os.path.join(OUTPUT_DIRECTORY, f"{MODEL_FILENAME_PREFIX}{run_date}.pkl")
@@ -322,6 +419,7 @@ def train():
         MARKERS_FOR_CLUSTERING,
         run_date,
     )
+    histogram_files = plot_reference_histograms(cn, OUTPUT_DIRECTORY, SPLINE_GOAL, run_date)
     normalized_files = [
         os.path.join(OUTPUT_DIRECTORY, f"{OUTPUT_PREFIX}_{file_name}")
         for file_name in input_files
@@ -329,7 +427,7 @@ def train():
     plot_files = [
         os.path.join(
             OUTPUT_DIRECTORY,
-            "spline_plots",
+            "plots",
             f"spline_batch_{batch}_{run_date}.png",
         )
         for batch in cn.batches
@@ -342,6 +440,7 @@ def train():
         reference_files,
         normalized_files,
         plot_files,
+        histogram_files,
     )
 
 
@@ -349,9 +448,8 @@ def main():
     """Train a new model, or reuse a saved one if apply_prev_model is set."""
     if apply_prev_model:
         apply_model(
-            prev_model_path or find_latest_model(OUTPUT_DIRECTORY),
-            APPLY_INPUT_DIRECTORY,
-            APPLY_OUTPUT_DIRECTORY,
+            INPUT_DIRECTORY,
+            OUTPUT_DIRECTORY,
         )
     else:
         train()

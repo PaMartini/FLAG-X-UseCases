@@ -59,8 +59,9 @@ trafo_arcsinh = config.get('trafo_arcsinh')
 arcsinh_div = config.get('arcsinh_div')
 channel_name_to_cutoff = config.get('channel_name_to_cutoff')
 multiply_FSSS = config.get('multiply_FSSS')
-upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
-upscale_val = dict(upscale_val_list)
+if multiply_FSSS:
+    upscale_val_list = config.get('upscale_val') # only applied if multiply_FSSS is True
+    upscale_val = dict(upscale_val_list)
 compute_TSNE = config.get('calcTSNE')
 calcchannels = config.get('calcchannels') # List of channels for which to calculate median intensities per population
 calc_populations = config.get('calc_populations')  # Optional list of predicted populations for which to compute channel medians

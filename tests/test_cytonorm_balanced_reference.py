@@ -76,6 +76,30 @@ class BalancedReferenceTests(unittest.TestCase):
         for sample_id, count in ((1, 1999), (2, 2000), (3, 2000)):
             self.assertEqual(np.count_nonzero(events[:, 0] == sample_id), count)
 
+    def test_reference_filenames_use_metadata_batch_labels(self):
+        self.write_sample("a.fcs", 1, 3)
+        self.write_sample("b.fcs", 2, 3)
+        metadata = pd.DataFrame({"file_name": ["a.fcs", "b.fcs"],
+                                 "reference": ["other", "other"], "batch": [3, 8]})
+
+        result = create_balanced_references(self.root, metadata)
+
+        for batch in (3, 8):
+            reference = result.loc[(result["batch"] == batch) & (result["reference"] == "ref")]
+            path = reference.iloc[0]["file_name"]
+            self.assertEqual(os.path.basename(path), f"batch_{batch}.fcs")
+            self.assertTrue(os.path.isfile(os.path.join(self.root, path)))
+
+    def test_reference_filenames_escape_path_separators(self):
+        self.write_sample("a.fcs", 1, 3)
+        metadata = pd.DataFrame({"file_name": ["a.fcs"], "reference": ["other"],
+                                 "batch": ["team/a"]})
+
+        result = create_balanced_references(self.root, metadata)
+
+        self.assertEqual(os.path.basename(result.iloc[-1]["file_name"]), "batch_team%2Fa.fcs")
+        self.assertTrue(os.path.isfile(os.path.join(self.root, result.iloc[-1]["file_name"])))
+
     def test_rejects_invalid_sample_caps(self):
         metadata = pd.DataFrame({"file_name": ["a.fcs"], "reference": ["other"], "batch": [1]})
         for cap in (0, -1, 1.5, True):
