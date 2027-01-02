@@ -1,6 +1,7 @@
 """Train and re-apply CytoNorm; needs the flowsom-test environment."""
 
 import glob
+import importlib.util
 import os
 import shutil
 import tempfile
@@ -97,6 +98,29 @@ class CytoNormSavedModelTests(unittest.TestCase):
             self.apply()
 
         self.assertFalse(glob.glob(os.path.join(self.output_dir, "*apply_summary*.txt")))
+
+
+@unittest.skipUnless(
+    all(importlib.util.find_spec(name) for name in ("skfda", "KDEpy", "detecta")),
+    "FDA dependencies are not installed",
+)
+class FDASavedModelTests(CytoNormSavedModelTests):
+    def setUp(self):
+        patcher = mock.patch.object(cytonorm_app, "SPLINE_METHOD", "fda")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def test_saved_model_reproduces_training_normalization(self):
+        from cytonorm_fda_module import FDAMapping
+        from cytonorm_model_module import load_cytonorm_model
+
+        model_path, = glob.glob(os.path.join(self.output_dir, "cytonorm_model_*.pkl"))
+        cn = load_cytonorm_model(model_path)["model"]
+        mapping = cn.splinefuncs.get_spline(cn.batches[1], cn.clusters[0], cn.channels[0])
+        self.assertIsInstance(mapping, FDAMapping)
+        self.assertIsNotNone(mapping.grid)
+        super().test_saved_model_reproduces_training_normalization()
 
 
 class CytoNormModelDiscoveryTests(unittest.TestCase):

@@ -61,4 +61,5 @@ Inference randomly downsamples each input file to a maximum `size_per_sample` ev
 
 ### CytoNorm
 
-**cytonorm_app** runs the workflow from `Cytonorm_test.ipynb`: it creates balanced batch references, trains and applies CytoNorm using the predefined `population` channel, exports normalized FCS files, and saves spline plots. Run it with `conda run -n flowsom-test python cytonorm_app.py`. Input metadata is read from `data/preselect/metadata_sysmex20.csv`; normalized files and plots are written under `results/preselection/`.
+**cytonorm_app** creates balanced batch references, trains and applies CytoNorm using a predefined `population` channel or FlowSOM clusters, exports normalized FCS files, and saves spline plots. Run it with `conda run -n flowsom-test python cytonorm_app.py`. Put input FCS files and one `metadata*.csv` in `data/apply_cytonorm/`; outputs are written under `results/apply_cytonorm/`. Set `SPLINE_METHOD = "fda"` in `cytonorm_app.py` to use landmark-based mappings
+instead of the default CytoNorm quantile splines. 

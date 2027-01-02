@@ -7,6 +7,14 @@ Each training run also saves the splines as `results/apply_cytonorm/cytonorm_mod
 For training, put the FCS files and one `metadata*.csv` (columns needed:
 `file_name; reference; batch`) in `data/apply_cytonorm`.
 
+Set `SPLINE_METHOD = "fda"` in `cytonorm_app.py` to use landmark-based mappings
+instead of the default CytoNorm quantile splines. FDA mode requires an integer `SPLINE_GOAL` 
+identifying a model batch; cytonormpy may renumber input batch labels. FDA aligns each other batch's
+peaks directly to that batch and leaves the goal batch unchanged. It does not support `batch_mean` or 
+`batch_median`. A warning identifies each mapping left unchanged when there are too few reference events, 
+insufficient variation, or no matched peaks. A partial peak match also produces a warning. Mappings use
+linear extrapolation outside the fitted grid.
+
 To normalize further files of the same batches with these splines, put the FCS files,
 a `metadata*.csv` (columns `file_name; batch`, same batch labels as in training),
 and exactly one `cytonorm_model_*.pkl` saved model in the same input folder.
@@ -49,7 +57,8 @@ CLUSTER_COLUMN = 'population'  # Set to None to use FlowSOM metaclustering.
 TRANSFORM_CHANNEL_INDICES = [0, 1, 2, 3]  # Zero-based positions in CHANNELS.
 ASINH_COFACTOR = 25
 N_CLUSTERS = 5 # only used if CLUSTER_COLUMN is None and FlowSOM clustering is performed
-QUANTILE_COUNT = 99
+QUANTILE_COUNT = 20
+SPLINE_METHOD = "fda"  # "cytonorm" or "fda"; FDA requires an integer SPLINE_GOAL.
 SPLINE_GOAL = 3  # 'batch_median', 'batch_mean', or a specific batch as an int.
 OUTPUT_PREFIX = "Norm"
 MARKERS_FOR_CLUSTERING = ["SSC", "SFL", "FSC", "FSCW"]
@@ -222,6 +231,7 @@ def parameter_lines(metadata_path):
         f"Transform: asinh, cofactor {ASINH_COFACTOR}, channel indices "
         f"{TRANSFORM_CHANNEL_INDICES}",
         f"Quantile count: {QUANTILE_COUNT}",
+        f"Spline method: {SPLINE_METHOD}",
         f"Spline goal: {SPLINE_GOAL}",
         f"Output prefix: {OUTPUT_PREFIX}",
         f"Cluster source: {cluster_source}",
@@ -393,7 +403,14 @@ def train():
         )
 
     cn.calculate_quantiles(QUANTILE_COUNT)
-    cn.calculate_splines(goal=SPLINE_GOAL)
+    if SPLINE_METHOD == "cytonorm":
+        cn.calculate_splines(goal=SPLINE_GOAL)
+    elif SPLINE_METHOD == "fda":
+        from cytonorm_fda_module import calculate_fda_splines
+
+        calculate_fda_splines(cn, goal=SPLINE_GOAL, peak_threshold=0.001)
+    else:
+        raise ValueError(f"Unknown spline method: {SPLINE_METHOD!r}")
     parameters = parameter_lines(metadata_path)
     os.makedirs(OUTPUT_DIRECTORY, exist_ok=True)
     model_path = os.path.join(OUTPUT_DIRECTORY, f"{MODEL_FILENAME_PREFIX}{run_date}.pkl")
